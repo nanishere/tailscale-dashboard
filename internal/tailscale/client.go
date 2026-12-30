@@ -167,17 +167,23 @@ func (c *LocalAPIClient) FileTargets(ctx context.Context) ([]FileTarget, error) 
 		if id == "" {
 			continue
 		}
-		host := strings.TrimSpace(rt.Node.Hostinfo.Hostname)
-		if host == "" {
-			host = strings.TrimSpace(rt.Node.ComputedName)
+		dnsName := strings.TrimSuffix(strings.TrimSpace(rt.Node.Name), ".")
+		// Prefer Tailscale Machine Name (ComputedName / DNS first label) over raw OS Hostinfo.Hostname.
+		host := strings.TrimSpace(rt.Node.ComputedName)
+		if host == "" && dnsName != "" {
+			if idx := strings.IndexByte(dnsName, '.'); idx > 0 {
+				host = dnsName[:idx]
+			} else {
+				host = dnsName
+			}
 		}
 		if host == "" {
-			host = strings.TrimSuffix(strings.TrimSpace(rt.Node.Name), ".")
+			host = strings.TrimSpace(rt.Node.Hostinfo.Hostname)
 		}
 		targets = append(targets, FileTarget{
 			ID:       id,
 			HostName: host,
-			DNSName:  strings.TrimSuffix(strings.TrimSpace(rt.Node.Name), "."),
+			DNSName:  dnsName,
 			IP:       firstPrefixIPv4(rt.Node.Addresses),
 			OS:       strings.TrimSpace(rt.Node.Hostinfo.OS),
 			Online:   true,

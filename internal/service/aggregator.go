@@ -49,6 +49,7 @@ type TrafficView struct {
 // SelfView holds sanitized local host information.
 type SelfView struct {
 	HostName        string   `json:"hostName"`
+	OSHostName      string   `json:"osHostName,omitempty"`
 	DNSName         string   `json:"dnsName"`
 	IP              string   `json:"ip"`
 	IPs             []string `json:"ips"`
@@ -66,6 +67,7 @@ type SelfView struct {
 type PeerView struct {
 	ID             string     `json:"id"`
 	HostName       string     `json:"hostName"`
+	OSHostName     string     `json:"osHostName,omitempty"`
 	DNSName        string     `json:"dnsName"`
 	IP             string     `json:"ip"`
 	OS             string     `json:"os"`
@@ -239,10 +241,19 @@ func (a *Aggregator) buildView(status *tailscale.StatusResponse) (*DashboardView
 			lastSeen = &t
 		}
 
+		dnsName := strings.TrimSuffix(strings.TrimSpace(p.DNSName), ".")
+		rawOSHost := strings.TrimSpace(p.HostName)
+		displayHost := machineName(dnsName, rawOSHost)
+		osHost := ""
+		if rawOSHost != "" && !strings.EqualFold(rawOSHost, displayHost) {
+			osHost = rawOSHost
+		}
+
 		peers = append(peers, PeerView{
 			ID:             id,
-			HostName:       strings.TrimSpace(p.HostName),
-			DNSName:        strings.TrimSuffix(p.DNSName, "."),
+			HostName:       displayHost,
+			OSHostName:     osHost,
+			DNSName:        dnsName,
 			IP:             ip,
 			OS:             strings.TrimSpace(p.OS),
 			Online:         p.Online,
@@ -274,6 +285,14 @@ func (a *Aggregator) buildView(status *tailscale.StatusResponse) (*DashboardView
 		onlineNodes++
 	}
 
+	selfDNS := strings.TrimSuffix(strings.TrimSpace(status.Self.DNSName), ".")
+	selfRawOS := strings.TrimSpace(status.Self.HostName)
+	selfDisplay := machineName(selfDNS, selfRawOS)
+	selfOSHost := ""
+	if selfRawOS != "" && !strings.EqualFold(selfRawOS, selfDisplay) {
+		selfOSHost = selfRawOS
+	}
+
 	view := &DashboardView{
 		Mode:      a.mode,
 		UpdatedAt: now,
@@ -291,8 +310,9 @@ func (a *Aggregator) buildView(status *tailscale.StatusResponse) (*DashboardView
 			TotalTx: totalTx,
 		},
 		Self: SelfView{
-			HostName:        strings.TrimSpace(status.Self.HostName),
-			DNSName:         strings.TrimSuffix(status.Self.DNSName, "."),
+			HostName:        selfDisplay,
+			OSHostName:      selfOSHost,
+			DNSName:         selfDNS,
 			IP:              selfIP,
 			IPs:             append([]string(nil), status.Self.TailscaleIPs...),
 			OS:              strings.TrimSpace(status.Self.OS),
@@ -428,6 +448,17 @@ func (a *Aggregator) schedulePings(ips []string, force bool) <-chan struct{} {
 	}()
 
 	return done
+}
+
+func machineName(dnsName, osHostName string) string {
+	trimmedDNS := strings.TrimSuffix(strings.TrimSpace(dnsName), ".")
+	if trimmedDNS != "" {
+		if idx := strings.IndexByte(trimmedDNS, '.'); idx > 0 {
+			return trimmedDNS[:idx]
+		}
+		return trimmedDNS
+	}
+	return strings.TrimSpace(osHostName)
 }
 
 func inferConnection(p tailscale.PeerStatus) (connType, via string) {

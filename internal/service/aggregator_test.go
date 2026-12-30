@@ -67,8 +67,8 @@ func TestAggregatorRatesAndPingCaching(t *testing.T) {
 				MagicDNSEnabled: true,
 			},
 			Self: tailscale.PeerStatus{
-				HostName:     "synology-nas",
-				DNSName:      "synology-nas.example.ts.net.",
+				HostName:     "nannas",
+				DNSName:      "nas-main.example.ts.net.",
 				TailscaleIPs: []string{"100.68.222.73"},
 				AllowedIPs:   []string{"100.68.222.73/32", "192.168.31.0/24"},
 				Online:       true,
@@ -112,6 +112,9 @@ func TestAggregatorRatesAndPingCaching(t *testing.T) {
 	}
 	if !v1.Self.SubnetRouter || !v1.Self.MagicDNSEnabled {
 		t.Fatalf("expected subnet router and MagicDNS enabled: %+v", v1.Self)
+	}
+	if v1.Self.HostName != "nas-main" || v1.Self.OSHostName != "nannas" {
+		t.Fatalf("expected machine name nas-main with osHostName nannas, got %+v", v1.Self)
 	}
 	if got := fc.pingCalls.Load(); got != 0 {
 		t.Fatalf("expected GetDashboard not to trigger pings, got %d", got)

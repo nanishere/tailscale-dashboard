@@ -41,6 +41,8 @@
     toastTimer: 0,
     pollTimer: 0,
     pingTimer: 0,
+    copiedKey: "",
+    copiedTimer: 0,
     pingPrefs: loadPingPrefs(),
     stunNodes: [],
     stunProbing: false,
@@ -231,13 +233,43 @@
   function showToast(msg) {
     clearTimeout(state.toastTimer);
     dom.toast.textContent = msg;
-    dom.toast.hidden = false;
+    dom.toast.dataset.open = "true";
+    dom.toast.setAttribute("aria-hidden", "false");
     state.toastTimer = setTimeout(() => {
-      dom.toast.hidden = true;
+      dom.toast.dataset.open = "false";
+      dom.toast.setAttribute("aria-hidden", "true");
     }, 1800);
   }
 
-  async function copyText(text, label = "IP") {
+  function flashCopyButton(btn, key) {
+    if (key) {
+      state.copiedKey = key;
+      clearTimeout(state.copiedTimer);
+      state.copiedTimer = setTimeout(() => {
+        if (state.copiedKey === key) {
+          state.copiedKey = "";
+          if (state.data) renderDevices(state.data);
+        }
+      }, 1200);
+    }
+    if (!btn) return;
+    const prevHTML = btn.dataset.origHtml || btn.innerHTML;
+    btn.dataset.origHtml = prevHTML;
+    btn.classList.add("is-copied");
+    const iconSpan = btn.querySelector(".copy-chip-icon");
+    if (iconSpan) {
+      iconSpan.innerHTML = window.TSIcons.ui.check;
+    } else {
+      btn.innerHTML = window.TSIcons.ui.check;
+    }
+    clearTimeout(btn._copyTimer);
+    btn._copyTimer = setTimeout(() => {
+      btn.classList.remove("is-copied");
+      btn.innerHTML = prevHTML;
+    }, 1200);
+  }
+
+  async function copyText(text, label = "IP", btn = null) {
     if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
@@ -251,6 +283,7 @@
       document.execCommand("copy");
       ta.remove();
     }
+    flashCopyButton(btn, `${label}:${text}`);
     showToast(`已复制${label}：${text}`);
   }
 
@@ -285,10 +318,19 @@
     dom.popoverTitle.textContent = node.hostName || "--";
     dom.popoverSub.textContent = node.ip || "--";
 
+    const quickBtns = [];
+    if (node.ip) {
+      quickBtns.push(`<button type="button" class="popover-copy-btn" data-pop-copy="${esc(node.ip)}" data-pop-label="IP"><span class="copy-chip-icon">${window.TSIcons.ui.copy}</span><span>复制 IP</span></button>`);
+    }
+    if (node.dnsName) {
+      quickBtns.push(`<button type="button" class="popover-copy-btn" data-pop-copy="${esc(node.dnsName)}" data-pop-label="MagicDNS"><span class="copy-chip-icon">${window.TSIcons.ui.copy}</span><span>复制 MagicDNS</span></button>`);
+    }
+
     const items = [];
     if (isSelf) {
-      items.push({ label: "节点类型", val: "本机 (只读监控)" });
+      items.push({ label: "节点类型", val: "本机" });
       items.push({ label: "系统 / 版本", val: `${node.os || "-"} / ${node.version || "-"}` });
+      if (node.osHostName) items.push({ label: "OS 主机名", val: node.osHostName });
       items.push({ label: "状态", val: node.backendState || "Running" });
       items.push({ label: "默认 DERP", val: node.relay || "-" });
       if (node.dnsName) items.push({ label: "MagicDNS", val: node.dnsName, full: true });
@@ -302,6 +344,7 @@
       });
       items.push({ label: "系统", val: node.os || "-" });
       items.push({ label: "DERP 区域", val: node.relay || "-" });
+      if (node.osHostName) items.push({ label: "OS 主机名", val: node.osHostName });
       if (node.curAddr) items.push({ label: "直连端点", val: node.curAddr, full: true });
       if (node.peerRelay) items.push({ label: "对等中继", val: node.peerRelay, full: true });
       items.push({ label: "累计接收 (Rx)", val: formatBytes(node.rxBytes) });
@@ -311,7 +354,8 @@
       if (!node.online && node.lastSeen) items.push({ label: "最近在线", val: formatRelativeTime(node.lastSeen), full: true });
     }
 
-    dom.popoverBody.innerHTML = items
+    const quickRow = quickBtns.length ? `<div class="popover-quick-copy popover-full">${quickBtns.join("")}</div>` : "";
+    dom.popoverBody.innerHTML = quickRow + items
       .map(
         (it) => `
         <div class="detail-item ${it.full ? "popover-full" : ""}">
@@ -321,11 +365,19 @@
       )
       .join("");
 
-    dom.popover.hidden = false;
+    dom.popoverBody.querySelectorAll("[data-pop-copy]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        copyText(btn.getAttribute("data-pop-copy"), btn.getAttribute("data-pop-label") || "内容", btn);
+      });
+    });
+
+    dom.popover.dataset.open = "true";
+    dom.popover.setAttribute("aria-hidden", "false");
   }
 
   function closePopover() {
-    dom.popover.hidden = true;
+    dom.popover.dataset.open = "false";
+    dom.popover.setAttribute("aria-hidden", "true");
   }
 
   function renderOverview(data) {
@@ -388,6 +440,12 @@
     });
   }
 
+  function copyChipHTML(value, copyLabel, shortText, ariaTitle) {
+    const isCopied = state.copiedKey === `${copyLabel}:${value}`;
+    const icon = isCopied ? window.TSIcons.ui.check : window.TSIcons.ui.copy;
+    return `<button type="button" class="copy-chip ${isCopied ? "is-copied" : ""}" data-copy="${esc(value)}" data-copy-label="${esc(copyLabel)}" aria-label="${esc(ariaTitle)}" title="${esc(ariaTitle)}"><span class="copy-chip-icon">${icon}</span><span>${esc(shortText)}</span></button>`;
+  }
+
   function renderDevices(data) {
     const q = state.search.trim().toLowerCase();
     const match = (fields) => !q || fields.some((f) => String(f || "").toLowerCase().includes(q));
@@ -413,15 +471,17 @@
             </span>
             <span class="row-right">
               <span class="row-self-badge">本机</span>
-              <button type="button" class="copy-icon-btn" data-copy="${esc(s.ip)}" aria-label="复制本机 IP" title="复制 IP">
-                ${window.TSIcons.ui.copy}
-              </button>
+              <span class="copy-group">
+                ${copyChipHTML(s.ip, "IP", "IP", "复制 IP")}
+                ${s.dnsName ? copyChipHTML(s.dnsName, "MagicDNS", "DNS", "复制 MagicDNS") : ""}
+              </span>
             </span>
           </div>
           ${
             state.expandedId === "__self__"
               ? `<div class="device-detail">
                   <div class="detail-item"><span class="detail-label">MagicDNS</span><span class="detail-val privacy-target">${esc(s.dnsName || "-")}</span></div>
+                  ${s.osHostName ? `<div class="detail-item"><span class="detail-label">OS 主机名</span><span class="detail-val privacy-target">${esc(s.osHostName)}</span></div>` : ""}
                   <div class="detail-item"><span class="detail-label">系统 / Tailscale</span><span class="detail-val">${esc(s.os || "-")} · ${esc(s.version || "-")}</span></div>
                   <div class="detail-item"><span class="detail-label">默认 DERP</span><span class="detail-val">${esc(s.relay || "-")}</span></div>
                   <div class="detail-item"><span class="detail-label">AllowedIPs</span><span class="detail-val">${esc((s.allowedIPs || []).join(", ") || "-")}</span></div>
@@ -449,15 +509,17 @@
             </span>
             <span class="row-right">
               ${p.online ? signalHTML(p) : `<span class="row-offline-label">离线</span>`}
-              <button type="button" class="copy-icon-btn" data-copy="${esc(p.ip)}" aria-label="复制 ${esc(p.hostName)} IP" title="复制 IP">
-                ${window.TSIcons.ui.copy}
-              </button>
+              <span class="copy-group">
+                ${copyChipHTML(p.ip, "IP", "IP", `复制 ${p.hostName} IP`)}
+                ${p.dnsName ? copyChipHTML(p.dnsName, "MagicDNS", "DNS", `复制 ${p.hostName} MagicDNS`) : ""}
+              </span>
             </span>
           </div>
           ${
             isExpanded
               ? `<div class="device-detail">
                   <div class="detail-item"><span class="detail-label">MagicDNS</span><span class="detail-val privacy-target">${esc(p.dnsName || "-")}</span></div>
+                  ${p.osHostName ? `<div class="detail-item"><span class="detail-label">OS 主机名</span><span class="detail-val privacy-target">${esc(p.osHostName)}</span></div>` : ""}
                   <div class="detail-item"><span class="detail-label">系统 / 区域</span><span class="detail-val">${esc(p.os || "-")} · ${esc(p.relay || "-")}</span></div>
                   <div class="detail-item"><span class="detail-label">直连端点 / 中继</span><span class="detail-val">${esc(p.curAddr || p.peerRelay || "经 DERP 中继")}</span></div>
                   <div class="detail-item"><span class="detail-label">累计流量 (Rx / Tx)</span><span class="detail-val">${esc(formatBytes(p.rxBytes))} / ${esc(formatBytes(p.txBytes))}</span></div>
@@ -477,7 +539,7 @@
     dom.deviceList.querySelectorAll("[data-copy]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
-        copyText(btn.getAttribute("data-copy"), "IP");
+        copyText(btn.getAttribute("data-copy"), btn.getAttribute("data-copy-label") || "IP", btn);
       });
     });
 
@@ -563,6 +625,9 @@
   dom.heroIpCopy.addEventListener("click", () => {
     if (state.data?.self?.ip) copyText(state.data.self.ip, "本机 IP");
   });
+  dom.heroDns.addEventListener("click", () => {
+    if (state.data?.self?.dnsName) copyText(state.data.self.dnsName, "本机 MagicDNS");
+  });
 
   dom.btnPrivacy.addEventListener("click", () => {
     state.privacy = !state.privacy;
@@ -591,7 +656,7 @@
     if (e.target === dom.popover) closePopover();
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !dom.popover.hidden) closePopover();
+    if (e.key === "Escape" && dom.popover.dataset.open === "true") closePopover();
   });
 
   // Taildrop Files

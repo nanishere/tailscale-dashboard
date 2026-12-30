@@ -597,6 +597,7 @@
     }
 
     updateHover(clientX, clientY) {
+      const prevHovered = this.hoveredId;
       const hit = this.hitTest(clientX, clientY);
       this.hoveredId = hit ? hit.id : null;
       this.canvas.style.cursor = hit ? "pointer" : this.dragging ? "grabbing" : "grab";
@@ -624,14 +625,18 @@
         }
       }
 
-      this.tooltip.innerHTML = `<div><strong>${name}</strong></div><div class="topo-tooltip-sub">${ip} · ${detail}</div>`;
-      this.tooltip.hidden = false;
+      if (prevHovered !== hit.id) {
+        this.tooltip.innerHTML = `<div><strong>${name}</strong></div><div class="topo-tooltip-sub">${ip} · ${detail}</div>`;
+      }
       this.tooltip.style.left = `${Math.min(window.innerWidth - 200, clientX + 14)}px`;
       this.tooltip.style.top = `${Math.max(12, clientY - 12)}px`;
+      this.tooltip.dataset.open = "true";
+      this.tooltip.setAttribute("aria-hidden", "false");
     }
 
     hideTooltip() {
-      this.tooltip.hidden = true;
+      this.tooltip.dataset.open = "false";
+      this.tooltip.setAttribute("aria-hidden", "true");
     }
   }
 
