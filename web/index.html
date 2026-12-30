@@ -3,8 +3,24 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0b0f17" />
-  <title>Tailscale 只读仪表盘</title>
+  <meta name="theme-color" content="#0b0f17" id="meta-theme-color" />
+  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
+  <title>Tailscale 仪表盘</title>
+  <script>
+    (function () {
+      try {
+        var pref = localStorage.getItem("ts_dash_theme") || "system";
+        if (pref !== "light" && pref !== "dark") pref = "system";
+        var isDark = pref === "dark" || (pref === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        var resolved = isDark ? "dark" : "light";
+        document.documentElement.dataset.theme = resolved;
+        var meta = document.getElementById("meta-theme-color");
+        if (meta) meta.setAttribute("content", isDark ? "#0b0f17" : "#f6f7f9");
+      } catch (e) {
+        document.documentElement.dataset.theme = "dark";
+      }
+    })();
+  </script>
   <link rel="stylesheet" href="/assets/styles.css" />
 </head>
 <body>
@@ -36,6 +52,17 @@
 
     <!-- Top-Right Utility Bar -->
     <header class="utility-bar" aria-label="全局控制">
+      <div class="util-pill theme-switcher" role="group" aria-label="主题切换">
+        <button type="button" class="theme-btn" data-theme-pref="system" aria-label="跟随系统" title="跟随系统">
+          <span data-icon="theme-system"></span>
+        </button>
+        <button type="button" class="theme-btn" data-theme-pref="light" aria-label="明亮模式" title="明亮模式">
+          <span data-icon="theme-light"></span>
+        </button>
+        <button type="button" class="theme-btn" data-theme-pref="dark" aria-label="暗色模式" title="暗色模式">
+          <span data-icon="theme-dark"></span>
+        </button>
+      </div>
       <button type="button" id="btn-privacy" class="util-pill util-icon-btn" aria-label="隐私打码" aria-pressed="false" title="隐私打码">
         <span data-icon="eye"></span>
       </button>

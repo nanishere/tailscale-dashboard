@@ -1009,6 +1009,57 @@
 
   dom.stunProbeBtns.forEach((b) => b.addEventListener("click", () => probeSTUN(false)));
 
+  // 3-State Theme Switcher (system / light / dark)
+  const THEME_PREFS_KEY = "ts_dash_theme";
+  const themeBtns = Array.from(document.querySelectorAll("[data-theme-pref]"));
+  const metaThemeColor = document.getElementById("meta-theme-color");
+  const systemDarkMQ = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+
+  function loadThemePref() {
+    try {
+      const v = localStorage.getItem(THEME_PREFS_KEY);
+      if (v === "light" || v === "dark" || v === "system") return v;
+    } catch {
+      // ignore
+    }
+    return "system";
+  }
+
+  function applyTheme(pref) {
+    const isDark = pref === "dark" || (pref === "system" && Boolean(systemDarkMQ?.matches));
+    const resolved = isDark ? "dark" : "light";
+    document.documentElement.dataset.theme = resolved;
+    if (metaThemeColor) {
+      metaThemeColor.setAttribute("content", isDark ? "#0b0f17" : "#f6f7f9");
+    }
+    themeBtns.forEach((btn) => {
+      const active = btn.dataset.themePref === pref;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+  }
+
+  let currentThemePref = loadThemePref();
+  applyTheme(currentThemePref);
+
+  themeBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      currentThemePref = btn.dataset.themePref || "system";
+      try {
+        localStorage.setItem(THEME_PREFS_KEY, currentThemePref);
+      } catch {
+        // ignore
+      }
+      applyTheme(currentThemePref);
+    });
+  });
+
+  if (systemDarkMQ?.addEventListener) {
+    systemDarkMQ.addEventListener("change", () => {
+      if (currentThemePref === "system") applyTheme("system");
+    });
+  }
+
   // Initial route from hash
   const initialHash = location.hash.replace("#", "");
   if (initialHash === "devices" || initialHash === "topology" || initialHash === "files" || initialHash === "settings") {

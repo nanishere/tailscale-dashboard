@@ -230,6 +230,7 @@
       const ctx = this.ctx;
       const w = this.width;
       const h = this.height;
+      const isLight = document.documentElement.dataset.theme === "light";
 
       ctx.save();
       ctx.scale(this.dpr, this.dpr);
@@ -244,13 +245,19 @@
 
       // 1. Central atmospheric blue glow
       const glow = ctx.createRadialGradient(cx, cy, 8, cx, cy, baseRadiusX * 0.56);
-      glow.addColorStop(0, "rgba(59, 130, 246, 0.24)");
-      glow.addColorStop(0.38, "rgba(56, 189, 248, 0.09)");
-      glow.addColorStop(1, "rgba(11, 15, 23, 0)");
+      if (isLight) {
+        glow.addColorStop(0, "rgba(37, 99, 235, 0.16)");
+        glow.addColorStop(0.4, "rgba(59, 130, 246, 0.06)");
+        glow.addColorStop(1, "rgba(246, 247, 249, 0)");
+      } else {
+        glow.addColorStop(0, "rgba(59, 130, 246, 0.24)");
+        glow.addColorStop(0.38, "rgba(56, 189, 248, 0.09)");
+        glow.addColorStop(1, "rgba(11, 15, 23, 0)");
+      }
       ctx.fillStyle = glow;
       ctx.fillRect(0, 0, w, h);
 
-      // 2. Signature concentric elliptical dotted grid (dense vivid blue inner core -> subtle slate outer rings)
+      // 2. Signature concentric elliptical dotted grid (dense vivid blue inner core -> subtle outer rings)
       const ringCount = 13;
       for (let ri = 1; ri <= ringCount; ri++) {
         const frac = ri / ringCount;
@@ -268,15 +275,23 @@
           if (isInnerAura) {
             const pulse = 0.5 + 0.25 * Math.sin(this.t * 2.1 - ri * 0.7);
             const alpha = (0.78 - ri * 0.13) * (0.82 + pulse * 0.25);
-            ctx.fillStyle = ri <= 2
-              ? `rgba(56, 189, 248, ${alpha.toFixed(3)})`
-              : `rgba(59, 130, 246, ${alpha.toFixed(3)})`;
+            if (isLight) {
+              ctx.fillStyle = ri <= 2
+                ? `rgba(37, 99, 235, ${alpha.toFixed(3)})`
+                : `rgba(59, 130, 246, ${(alpha * 0.85).toFixed(3)})`;
+            } else {
+              ctx.fillStyle = ri <= 2
+                ? `rgba(56, 189, 248, ${alpha.toFixed(3)})`
+                : `rgba(59, 130, 246, ${alpha.toFixed(3)})`;
+            }
             ctx.beginPath();
             ctx.arc(x, y, ri <= 2 ? 2.15 : 1.75, 0, Math.PI * 2);
             ctx.fill();
           } else {
-            const fade = Math.max(0.11, 0.34 - (ri - 4) * 0.025);
-            ctx.fillStyle = `rgba(148, 163, 184, ${fade.toFixed(3)})`;
+            const fade = Math.max(0.14, 0.36 - (ri - 4) * 0.025);
+            ctx.fillStyle = isLight
+              ? `rgba(148, 163, 184, ${(fade * 1.15).toFixed(3)})`
+              : `rgba(148, 163, 184, ${fade.toFixed(3)})`;
             ctx.beginPath();
             ctx.arc(x, y, 1.35, 0, Math.PI * 2);
             ctx.fill();
@@ -290,7 +305,7 @@
       ctx.textBaseline = "middle";
       for (const mark of RING_MARKS) {
         const y = cy + baseRadiusY * mark.r;
-        ctx.fillStyle = "rgba(148, 163, 184, 0.58)";
+        ctx.fillStyle = isLight ? "rgba(100, 116, 139, 0.78)" : "rgba(148, 163, 184, 0.58)";
         ctx.fillText(mark.label, cx, y + 8);
       }
 
@@ -424,12 +439,12 @@
       ctx.font = '600 12.5px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
       const selfW = ctx.measureText(selfName).width + 14;
       const selfLabelY = cy + selfSize / 2 + 6;
-      ctx.fillStyle = "rgba(11, 15, 23, 0.82)";
+      ctx.fillStyle = isLight ? "rgba(246, 247, 249, 0.88)" : "rgba(11, 15, 23, 0.82)";
       drawRoundedRect(ctx, cx - selfW / 2, selfLabelY, selfW, 20, 6);
       ctx.fill();
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillStyle = "#f1f5f9";
+      ctx.fillStyle = isLight ? "#0f172a" : "#f1f5f9";
       ctx.fillText(selfName, cx, selfLabelY + 10.5);
 
       // 6. Peer Nodes
@@ -443,28 +458,28 @@
         ctx.save();
         if (isHover) {
           ctx.shadowColor = color;
-          ctx.shadowBlur = 18;
+          ctx.shadowBlur = isLight ? 14 : 18;
         } else {
-          ctx.shadowColor = "rgba(0,0,0,0.45)";
-          ctx.shadowBlur = 12;
+          ctx.shadowColor = isLight ? "rgba(15, 23, 42, 0.12)" : "rgba(0,0,0,0.45)";
+          ctx.shadowBlur = isLight ? 10 : 12;
         }
         drawRoundedRect(ctx, node.sx - half, node.sy - half, size, size, 12);
-        ctx.fillStyle = p.online ? "#141d2e" : "#101622";
+        ctx.fillStyle = isLight ? (p.online ? "#ffffff" : "#f1f5f9") : (p.online ? "#141d2e" : "#101622");
         ctx.fill();
         ctx.restore();
 
-        ctx.strokeStyle = isHover ? color : p.online ? `${color}77` : "rgba(100,116,139,0.28)";
+        ctx.strokeStyle = isHover ? color : p.online ? `${color}${isLight ? "88" : "77"}` : (isLight ? "#cbd5e1" : "rgba(100,116,139,0.28)");
         ctx.lineWidth = isHover ? 1.8 : 1.2;
         drawRoundedRect(ctx, node.sx - half, node.sy - half, size, size, 12);
         ctx.stroke();
 
         // OS glyph badge letter / icon
-        this.drawPeerGlyph(ctx, p.os, node.sx, node.sy, p.online ? this.glyphColor(p.os) : "#64748b");
+        this.drawPeerGlyph(ctx, p.os, node.sx, node.sy, p.online ? this.glyphColor(p.os, isLight) : "#94a3b8");
 
         // Status indicator corner dot
         ctx.beginPath();
         ctx.arc(node.sx + half - 5, node.sy - half + 5, 3.3, 0, Math.PI * 2);
-        ctx.fillStyle = p.online ? color : "#475569";
+        ctx.fillStyle = p.online ? color : (isLight ? "#94a3b8" : "#475569");
         ctx.fill();
 
         // Label pill backdrop for crisp legibility over grid dots & links
@@ -486,7 +501,7 @@
         const pillW = Math.max(nameW, latW) + 12;
         const pillY = node.sy + half + 4;
 
-        ctx.fillStyle = "rgba(11, 15, 23, 0.78)";
+        ctx.fillStyle = isLight ? "rgba(246, 247, 249, 0.88)" : "rgba(11, 15, 23, 0.78)";
         drawRoundedRect(ctx, node.sx - pillW / 2, pillY - 1, pillW, 33, 6);
         ctx.fill();
 
@@ -494,7 +509,7 @@
         ctx.font = '500 11.5px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
         ctx.textAlign = "center";
         ctx.textBaseline = "top";
-        ctx.fillStyle = p.online ? "#e2e8f0" : "#64748b";
+        ctx.fillStyle = p.online ? (isLight ? "#0f172a" : "#e2e8f0") : "#64748b";
         ctx.fillText(nameText, node.sx, pillY + 2);
 
         // Live Latency label
@@ -506,12 +521,12 @@
       ctx.restore();
     }
 
-    glyphColor(os) {
+    glyphColor(os, isLight) {
       const s = (os || "").toLowerCase();
-      if (s.includes("win")) return "#38bdf8";
-      if (s.includes("android")) return "#34d399";
-      if (s.includes("linux")) return "#fbbf24";
-      return "#e2e8f0";
+      if (s.includes("win")) return isLight ? "#0284c7" : "#38bdf8";
+      if (s.includes("android")) return isLight ? "#059669" : "#34d399";
+      if (s.includes("linux")) return isLight ? "#d97706" : "#fbbf24";
+      return isLight ? "#334155" : "#e2e8f0";
     }
 
     drawPeerGlyph(ctx, os, x, y, color) {

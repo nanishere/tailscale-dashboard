@@ -221,6 +221,271 @@ input:focus-visible,
   display: block;
 }
 
+/* 3-State Theme Switcher Pill */
+.theme-switcher {
+  padding: 3px;
+  gap: 2px;
+}
+
+.theme-btn {
+  width: 28px;
+  height: 26px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.theme-btn:hover {
+  color: var(--text-primary);
+}
+
+.theme-btn.is-active {
+  background: rgba(59, 130, 246, 0.22);
+  color: var(--cyan);
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.32);
+}
+
+.theme-btn svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+/* ========== Light Theme (fnOS Reference Palette) ========== */
+:root[data-theme="light"] {
+  --bg: #f6f7f9;
+  --bg-elevated: rgba(255, 255, 255, 0.92);
+  --bg-card: rgba(255, 255, 255, 0.95);
+  --bg-card-hover: #ffffff;
+  --bg-pill: rgba(255, 255, 255, 0.94);
+  --border: #e5e7eb;
+  --border-strong: #cbd5e1;
+
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+
+  --blue: #1677ff;
+  --cyan: #2563eb;
+  --green: #059669;
+  --amber: #d97706;
+  --indigo: #4f46e5;
+  --red: #dc2626;
+  --offline: #94a3b8;
+
+  --shadow-soft: 0 6px 20px rgba(15, 23, 42, 0.06);
+  --shadow-pill: 0 4px 16px rgba(15, 23, 42, 0.08);
+  --focus-ring: 0 0 0 2px rgba(37, 99, 235, 0.45);
+}
+
+:root[data-theme="light"] .app-shell {
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(ellipse 60% 48% at 32% 16%, rgba(37, 99, 235, 0.05), transparent 65%),
+    radial-gradient(ellipse 50% 45% at 75% 80%, rgba(16, 185, 129, 0.04), transparent 65%),
+    radial-gradient(rgba(100, 116, 139, 0.22) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 18px 18px;
+}
+
+:root[data-theme="light"] .hero-ip {
+  color: #0f172a;
+}
+
+:root[data-theme="light"] .nav-btn.is-active {
+  background: #eff6ff;
+  color: #1677ff;
+  box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.22);
+}
+
+:root[data-theme="light"] .nav-btn:hover,
+:root[data-theme="light"] .hero-count-btn:hover,
+:root[data-theme="light"] .hero-ip-btn:hover,
+:root[data-theme="light"] .device-row:hover,
+:root[data-theme="light"] .copy-icon-btn:hover,
+:root[data-theme="light"] .topo-ctrl-btn:hover {
+  background: rgba(15, 23, 42, 0.05);
+}
+
+:root[data-theme="light"] .util-icon-btn:hover {
+  background: #f8fafc;
+}
+
+:root[data-theme="light"] .theme-btn.is-active {
+  background: #eff6ff;
+  color: #1677ff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), inset 0 0 0 1px rgba(37, 99, 235, 0.22);
+}
+
+:root[data-theme="light"] .feature-chip,
+:root[data-theme="light"] .limit-chip,
+:root[data-theme="light"] .preset-chip {
+  background: #f1f5f9;
+  border-color: #e2e8f0;
+  color: #475569;
+}
+
+:root[data-theme="light"] .preset-chip.is-active,
+:root[data-theme="light"] .seg-btn.is-active {
+  background: #eff6ff;
+  border-color: rgba(37, 99, 235, 0.35);
+  color: #1677ff;
+  box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.24);
+}
+
+:root[data-theme="light"] .os-badge {
+  background: #f1f5f9;
+  border-color: #e2e8f0;
+}
+
+:root[data-theme="light"] .os-badge.os-nas {
+  background: linear-gradient(135deg, #2563eb, #0284c7);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+:root[data-theme="light"] .os-badge.os-macos,
+:root[data-theme="light"] .os-badge.os-ios,
+:root[data-theme="light"] .os-badge.os-tvos {
+  color: #334155;
+  background: #f1f5f9;
+}
+
+:root[data-theme="light"] .os-badge.os-windows {
+  color: #0284c7;
+  background: #e0f2fe;
+}
+
+:root[data-theme="light"] .os-badge.os-android {
+  color: #059669;
+  background: #d1fae5;
+}
+
+:root[data-theme="light"] .os-badge.os-linux {
+  color: #b45309;
+  background: #fef3c7;
+}
+
+:root[data-theme="light"] .device-row-wrap + .device-row-wrap,
+:root[data-theme="light"] .inbox-row + .inbox-row,
+:root[data-theme="light"] .settings-interval-block {
+  border-top-color: #eef2f6;
+}
+
+:root[data-theme="light"] .drop-zone {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+
+:root[data-theme="light"] .drop-zone:hover,
+:root[data-theme="light"] .drop-zone.is-dragover {
+  background: #eff6ff;
+  border-color: #2563eb;
+}
+
+:root[data-theme="light"] .target-chip {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+}
+
+:root[data-theme="light"] .target-chip:hover {
+  background: #f1f5f9;
+}
+
+:root[data-theme="light"] .target-chip.is-selected {
+  background: #eff6ff;
+  border-color: rgba(37, 99, 235, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.18);
+}
+
+:root[data-theme="light"] .inbox-list {
+  background: #fafbfc;
+  border-color: #e5e7eb;
+}
+
+:root[data-theme="light"] .inbox-action-btn {
+  background: #ffffff;
+  border-color: #e2e8f0;
+  color: #0f172a;
+}
+
+:root[data-theme="light"] .inbox-action-btn:hover {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1677ff;
+}
+
+:root[data-theme="light"] .segmented,
+:root[data-theme="light"] .interval-input,
+:root[data-theme="light"] .interval-select {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+  color: #0f172a;
+}
+
+:root[data-theme="light"] .popover-backdrop {
+  background: rgba(15, 23, 42, 0.28);
+}
+
+:root[data-theme="light"] .popover-card,
+:root[data-theme="light"] .topo-tooltip,
+:root[data-theme="light"] .toast {
+  background: #ffffff;
+  color: #0f172a;
+  border-color: #e2e8f0;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.14);
+}
+
+:root[data-theme="light"] .topo-legend {
+  background: rgba(255, 255, 255, 0.88);
+  border-color: #e5e7eb;
+  color: #475569;
+}
+
+:root[data-theme="light"] .error-banner {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #b91c1c;
+}
+
+:root[data-theme="light"] .conn-direct {
+  background: #dcfce7;
+  color: #047857;
+}
+
+:root[data-theme="light"] .conn-relay {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+:root[data-theme="light"] .conn-peer-relay {
+  background: #e0e7ff;
+  color: #4338ca;
+}
+
+:root[data-theme="light"] .conn-offline {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+:root[data-theme="light"] .stun-badge {
+  background: #e0e7ff;
+  color: #4338ca;
+}
+
+:root[data-theme="light"] .row-self-badge {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+:root[data-theme="light"] .inbox-count {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+/* Status Pill */
 .status-pill {
   gap: 6px;
   padding: 0 12px;
@@ -1830,9 +2095,23 @@ input:focus-visible,
   }
 
   .utility-bar {
-    top: 14px;
-    right: 14px;
-    gap: 6px;
+    top: 12px;
+    right: 12px;
+    gap: 5px;
+  }
+
+  .theme-switcher {
+    padding: 2px;
+  }
+
+  .theme-btn {
+    width: 24px;
+    height: 24px;
+  }
+
+  .theme-btn svg {
+    width: 13px;
+    height: 13px;
   }
 
   .util-pill {
@@ -1843,7 +2122,272 @@ input:focus-visible,
     width: 32px;
   }
 
-  .status-pill {
+  /* 3-State Theme Switcher Pill */
+.theme-switcher {
+  padding: 3px;
+  gap: 2px;
+}
+
+.theme-btn {
+  width: 28px;
+  height: 26px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.theme-btn:hover {
+  color: var(--text-primary);
+}
+
+.theme-btn.is-active {
+  background: rgba(59, 130, 246, 0.22);
+  color: var(--cyan);
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.32);
+}
+
+.theme-btn svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+/* ========== Light Theme (fnOS Reference Palette) ========== */
+:root[data-theme="light"] {
+  --bg: #f6f7f9;
+  --bg-elevated: rgba(255, 255, 255, 0.92);
+  --bg-card: rgba(255, 255, 255, 0.95);
+  --bg-card-hover: #ffffff;
+  --bg-pill: rgba(255, 255, 255, 0.94);
+  --border: #e5e7eb;
+  --border-strong: #cbd5e1;
+
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+
+  --blue: #1677ff;
+  --cyan: #2563eb;
+  --green: #059669;
+  --amber: #d97706;
+  --indigo: #4f46e5;
+  --red: #dc2626;
+  --offline: #94a3b8;
+
+  --shadow-soft: 0 6px 20px rgba(15, 23, 42, 0.06);
+  --shadow-pill: 0 4px 16px rgba(15, 23, 42, 0.08);
+  --focus-ring: 0 0 0 2px rgba(37, 99, 235, 0.45);
+}
+
+:root[data-theme="light"] .app-shell {
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(ellipse 60% 48% at 32% 16%, rgba(37, 99, 235, 0.05), transparent 65%),
+    radial-gradient(ellipse 50% 45% at 75% 80%, rgba(16, 185, 129, 0.04), transparent 65%),
+    radial-gradient(rgba(100, 116, 139, 0.22) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 18px 18px;
+}
+
+:root[data-theme="light"] .hero-ip {
+  color: #0f172a;
+}
+
+:root[data-theme="light"] .nav-btn.is-active {
+  background: #eff6ff;
+  color: #1677ff;
+  box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.22);
+}
+
+:root[data-theme="light"] .nav-btn:hover,
+:root[data-theme="light"] .hero-count-btn:hover,
+:root[data-theme="light"] .hero-ip-btn:hover,
+:root[data-theme="light"] .device-row:hover,
+:root[data-theme="light"] .copy-icon-btn:hover,
+:root[data-theme="light"] .topo-ctrl-btn:hover {
+  background: rgba(15, 23, 42, 0.05);
+}
+
+:root[data-theme="light"] .util-icon-btn:hover {
+  background: #f8fafc;
+}
+
+:root[data-theme="light"] .theme-btn.is-active {
+  background: #eff6ff;
+  color: #1677ff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), inset 0 0 0 1px rgba(37, 99, 235, 0.22);
+}
+
+:root[data-theme="light"] .feature-chip,
+:root[data-theme="light"] .limit-chip,
+:root[data-theme="light"] .preset-chip {
+  background: #f1f5f9;
+  border-color: #e2e8f0;
+  color: #475569;
+}
+
+:root[data-theme="light"] .preset-chip.is-active,
+:root[data-theme="light"] .seg-btn.is-active {
+  background: #eff6ff;
+  border-color: rgba(37, 99, 235, 0.35);
+  color: #1677ff;
+  box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.24);
+}
+
+:root[data-theme="light"] .os-badge {
+  background: #f1f5f9;
+  border-color: #e2e8f0;
+}
+
+:root[data-theme="light"] .os-badge.os-nas {
+  background: linear-gradient(135deg, #2563eb, #0284c7);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+:root[data-theme="light"] .os-badge.os-macos,
+:root[data-theme="light"] .os-badge.os-ios,
+:root[data-theme="light"] .os-badge.os-tvos {
+  color: #334155;
+  background: #f1f5f9;
+}
+
+:root[data-theme="light"] .os-badge.os-windows {
+  color: #0284c7;
+  background: #e0f2fe;
+}
+
+:root[data-theme="light"] .os-badge.os-android {
+  color: #059669;
+  background: #d1fae5;
+}
+
+:root[data-theme="light"] .os-badge.os-linux {
+  color: #b45309;
+  background: #fef3c7;
+}
+
+:root[data-theme="light"] .device-row-wrap + .device-row-wrap,
+:root[data-theme="light"] .inbox-row + .inbox-row,
+:root[data-theme="light"] .settings-interval-block {
+  border-top-color: #eef2f6;
+}
+
+:root[data-theme="light"] .drop-zone {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+
+:root[data-theme="light"] .drop-zone:hover,
+:root[data-theme="light"] .drop-zone.is-dragover {
+  background: #eff6ff;
+  border-color: #2563eb;
+}
+
+:root[data-theme="light"] .target-chip {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+}
+
+:root[data-theme="light"] .target-chip:hover {
+  background: #f1f5f9;
+}
+
+:root[data-theme="light"] .target-chip.is-selected {
+  background: #eff6ff;
+  border-color: rgba(37, 99, 235, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.18);
+}
+
+:root[data-theme="light"] .inbox-list {
+  background: #fafbfc;
+  border-color: #e5e7eb;
+}
+
+:root[data-theme="light"] .inbox-action-btn {
+  background: #ffffff;
+  border-color: #e2e8f0;
+  color: #0f172a;
+}
+
+:root[data-theme="light"] .inbox-action-btn:hover {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1677ff;
+}
+
+:root[data-theme="light"] .segmented,
+:root[data-theme="light"] .interval-input,
+:root[data-theme="light"] .interval-select {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+  color: #0f172a;
+}
+
+:root[data-theme="light"] .popover-backdrop {
+  background: rgba(15, 23, 42, 0.28);
+}
+
+:root[data-theme="light"] .popover-card,
+:root[data-theme="light"] .topo-tooltip,
+:root[data-theme="light"] .toast {
+  background: #ffffff;
+  color: #0f172a;
+  border-color: #e2e8f0;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.14);
+}
+
+:root[data-theme="light"] .topo-legend {
+  background: rgba(255, 255, 255, 0.88);
+  border-color: #e5e7eb;
+  color: #475569;
+}
+
+:root[data-theme="light"] .error-banner {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #b91c1c;
+}
+
+:root[data-theme="light"] .conn-direct {
+  background: #dcfce7;
+  color: #047857;
+}
+
+:root[data-theme="light"] .conn-relay {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+:root[data-theme="light"] .conn-peer-relay {
+  background: #e0e7ff;
+  color: #4338ca;
+}
+
+:root[data-theme="light"] .conn-offline {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+:root[data-theme="light"] .stun-badge {
+  background: #e0e7ff;
+  color: #4338ca;
+}
+
+:root[data-theme="light"] .row-self-badge {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+:root[data-theme="light"] .inbox-count {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+/* Status Pill */
+.status-pill {
     padding: 0 10px;
     font-size: 11.5px;
   }
