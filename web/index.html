@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0f17" />
+  <title>Tailscale 只读仪表盘</title>
+  <link rel="stylesheet" href="/assets/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Floating Navigation Dock (left rail on desktop, bottom bar on mobile) -->
+    <nav class="nav-dock" aria-label="主导航">
+      <button type="button" class="nav-btn is-active" data-view="overview" aria-label="首屏概览" title="首屏">
+        <span class="nav-icon" data-icon="gauge"></span>
+        <span class="nav-label">首屏</span>
+      </button>
+      <button type="button" class="nav-btn" data-view="devices" aria-label="设备列表" title="设备">
+        <span class="nav-icon" data-icon="devices"></span>
+        <span class="nav-label">设备</span>
+      </button>
+      <button type="button" class="nav-btn" data-view="topology" aria-label="网络拓扑" title="拓扑">
+        <span class="nav-icon" data-icon="topology"></span>
+        <span class="nav-label">拓扑</span>
+      </button>
+    </nav>
+
+    <!-- Top-Right Utility Bar -->
+    <header class="utility-bar" aria-label="全局控制">
+      <button type="button" id="btn-privacy" class="util-pill util-icon-btn" aria-label="隐私打码" aria-pressed="false" title="隐私打码">
+        <span data-icon="eye"></span>
+      </button>
+      <div class="util-pill status-pill" id="live-pill" title="只读模式 · 每 2 秒自动更新">
+        <span class="status-dot" id="live-dot"></span>
+        <span id="live-text">只读</span>
+      </div>
+      <button type="button" id="btn-refresh" class="util-pill util-icon-btn" aria-label="手动刷新" title="立即刷新">
+        <span data-icon="refresh"></span>
+      </button>
+    </header>
+
+    <!-- Screen 1: Overview -->
+    <section id="view-overview" class="view is-active" aria-label="首屏概览">
+      <div class="overview-canvas">
+        <div class="overview-top">
+          <div class="hero-block">
+            <div class="hero-status-row">
+              <span class="online-dot" id="hero-status-dot"></span>
+              <span class="hero-host privacy-target" id="hero-host">--</span>
+              <button type="button" class="hero-count-btn" id="hero-online-btn" title="查看全部设备">
+                <span id="hero-online-count">0/0</span> 在线
+                <span class="chevron-icon" data-icon="chevron-right"></span>
+              </button>
+            </div>
+            <div class="hero-ip-row">
+              <button type="button" class="hero-ip-btn" id="hero-ip-copy" title="点击复制本机 Tailscale IP">
+                <span class="hero-ip tabular privacy-target" id="hero-ip">0.0.0.0</span>
+                <span class="hero-copy-icon" data-icon="copy"></span>
+              </button>
+            </div>
+            <div class="hero-meta-row">
+              <span class="meta-prefix">已启用：</span>
+              <span class="feature-icons" id="hero-features"></span>
+              <span class="hero-dns privacy-target" id="hero-dns"></span>
+            </div>
+          </div>
+
+          <div class="traffic-stack" aria-label="实时流量速率">
+            <div class="traffic-line">
+              <span class="traffic-arrow arrow-down" data-icon="arrow-down"></span>
+              <span class="traffic-value color-down tabular" id="rate-down-val">0</span>
+              <span class="traffic-unit" id="rate-down-unit">B/s</span>
+            </div>
+            <div class="traffic-line">
+              <span class="traffic-arrow arrow-up" data-icon="arrow-up"></span>
+              <span class="traffic-value color-up tabular" id="rate-up-val">0</span>
+              <span class="traffic-unit" id="rate-up-unit">B/s</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="overview-spacer" aria-hidden="true"></div>
+
+        <div class="overview-bottom">
+          <div class="overview-cards" id="overview-cards" role="list" aria-label="设备快速概览"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Screen 2: Devices -->
+    <section id="view-devices" class="view" aria-label="设备列表">
+      <div class="page-title-wrap">
+        <h1 class="page-title">设备</h1>
+      </div>
+
+      <div class="devices-container">
+        <div class="devices-toolbar">
+          <div class="search-box">
+            <span class="search-icon" data-icon="search"></span>
+            <input
+              type="search"
+              id="device-search"
+              class="search-input"
+              placeholder="搜索名称、IP 或系统"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </div>
+          <button type="button" id="btn-ping-all" class="ping-all-btn">
+            <span class="ping-btn-icon" data-icon="radar"></span>
+            <span id="ping-all-label">全部测速</span>
+          </button>
+        </div>
+
+        <div class="device-list-card" id="device-list" role="list"></div>
+      </div>
+    </section>
+
+    <!-- Screen 3: Topology -->
+    <section id="view-topology" class="view" aria-label="网络拓扑">
+      <div class="page-title-wrap">
+        <h1 class="page-title">拓扑</h1>
+      </div>
+
+      <div class="topology-stage" id="topology-stage">
+        <canvas id="topology-canvas" aria-label="Tailscale 延迟拓扑点阵图"></canvas>
+        <div id="topology-tooltip" class="topo-tooltip" hidden></div>
+      </div>
+
+      <div class="topo-legend" aria-label="图例">
+        <span class="legend-item"><span class="legend-line line-direct"></span>直连</span>
+        <span class="legend-item"><span class="legend-line line-relay"></span>经中继</span>
+        <span class="legend-item"><span class="legend-line line-peer-relay"></span>对等中继</span>
+        <span class="legend-item"><span class="legend-line line-offline"></span>离线</span>
+        <span class="legend-hint">越靠近中心，延迟越低</span>
+      </div>
+
+      <div class="topo-controls" aria-label="拓扑控制">
+        <button type="button" id="btn-topo-ping" class="topo-ctrl-btn topo-ctrl-ping" title="重新测速">
+          <span data-icon="radar"></span>
+          <span>测速</span>
+        </button>
+        <span class="topo-divider"></span>
+        <button type="button" id="btn-topo-zoom-out" class="topo-ctrl-btn" aria-label="缩小" title="缩小">
+          <span data-icon="minus"></span>
+        </button>
+        <button type="button" id="btn-topo-zoom-in" class="topo-ctrl-btn" aria-label="放大" title="放大">
+          <span data-icon="plus"></span>
+        </button>
+        <button type="button" id="btn-topo-reset" class="topo-ctrl-btn" aria-label="重置视图" title="居中重置">
+          <span data-icon="target"></span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Connection / API Error Banner -->
+    <div id="error-banner" class="error-banner" role="alert" hidden>
+      <span id="error-banner-text"></span>
+    </div>
+
+    <!-- Read-Only Node Detail Popover -->
+    <div id="node-popover" class="popover-backdrop" hidden>
+      <div class="popover-card" role="dialog" aria-modal="true" aria-labelledby="popover-title">
+        <div class="popover-head">
+          <div class="popover-head-left">
+            <span class="popover-os" id="popover-os"></span>
+            <div>
+              <h2 class="popover-title privacy-target" id="popover-title">--</h2>
+              <p class="popover-sub privacy-target" id="popover-sub">--</p>
+            </div>
+          </div>
+          <button type="button" id="popover-close" class="icon-close-btn" aria-label="关闭">
+            <span data-icon="close"></span>
+          </button>
+        </div>
+        <div class="popover-body" id="popover-body"></div>
+      </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  </div>
+
+  <script src="/assets/icons.js"></script>
+  <script src="/assets/topology.js"></script>
+  <script src="/assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+services:
+  tailscale-dashboard:
+    build: .
+    image: tailscale-dashboard:local
+    container_name: tailscale-dashboard
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # 仅绑定本机回环地址，绝不要直接暴露 0.0.0.0:5253 到公网。
+    # 如果 Lucky 运行在另一台设备或独立容器网络中，可改为 NAS 内网 IP，例如：
+    # - "192.168.31.168:5253:5253"
+    ports:
+      - "127.0.0.1:5253:5253"
+    environment:
+      LISTEN_ADDR: ":5253"
+      TS_SOCKET: "/var/run/tailscale/tailscaled.sock"
+      # 本地无 tailscaled 时可设为 "1" 预览演示数据
+      # TS_MOCK: "1"
+    volumes:
+      # 只读挂载本机 tailscaled.sock（先在 NAS 上用 README 中的命令确认实际路径）
+      - ${TS_SOCKET_PATH:-/var/run/tailscale/tailscaled.sock}:/var/run/tailscale/tailscaled.sock:ro
+    # 如非 root 用户读取 tailscaled.sock 报 permission denied，请按 README 取消注释并填入实际 UID:GID
+    # user: "0:0"

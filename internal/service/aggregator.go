@@ -1,0 +1,516 @@
+package service
+
+import (
+	"context"
+	"math"
+	"net/netip"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"tailscale-dashboard/internal/tailscale"
+)
+
+const (
+	pingCacheTTL       = 30 * time.Second
+	pingMaxConcurrency = 4
+	pingCooldown       = 2 * time.Second
+	pingAllMaxWait     = 3500 * time.Millisecond
+)
+
+// DashboardView is the strictly sanitized read-only payload returned to the frontend.
+type DashboardView struct {
+	Mode      string      `json:"mode"`
+	UpdatedAt time.Time   `json:"updatedAt"`
+	Pinging   bool        `json:"pinging"`
+	Summary   SummaryView `json:"summary"`
+	Traffic   TrafficView `json:"traffic"`
+	Self      SelfView    `json:"self"`
+	Peers     []PeerView  `json:"peers"`
+}
+
+// SummaryView holds aggregate counts.
+type SummaryView struct {
+	Online      int `json:"online"`
+	Total       int `json:"total"`
+	DirectCount int `json:"directCount"`
+	RelayCount  int `json:"relayCount"`
+}
+
+// TrafficView holds instantaneous bytes-per-second throughput derived from status deltas.
+type TrafficView struct {
+	RxBps   float64 `json:"rxBps"`
+	TxBps   float64 `json:"txBps"`
+	TotalRx int64   `json:"totalRx"`
+	TotalTx int64   `json:"totalTx"`
+}
+
+// SelfView holds sanitized local host information.
+type SelfView struct {
+	HostName        string   `json:"hostName"`
+	DNSName         string   `json:"dnsName"`
+	IP              string   `json:"ip"`
+	IPs             []string `json:"ips"`
+	OS              string   `json:"os"`
+	Relay           string   `json:"relay"`
+	Version         string   `json:"version"`
+	BackendState    string   `json:"backendState"`
+	MagicDNSEnabled bool     `json:"magicDnsEnabled"`
+	SubnetRouter    bool     `json:"subnetRouter"`
+	ExitNodeOption  bool     `json:"exitNodeOption"`
+	AllowedIPs      []string `json:"allowedIPs"`
+}
+
+// PeerView holds sanitized peer data and cached ping measurements.
+type PeerView struct {
+	ID             string     `json:"id"`
+	HostName       string     `json:"hostName"`
+	DNSName        string     `json:"dnsName"`
+	IP             string     `json:"ip"`
+	OS             string     `json:"os"`
+	Online         bool       `json:"online"`
+	Active         bool       `json:"active"`
+	ConnectionType string     `json:"connectionType"` // "direct" | "relay" | "peer-relay" | "offline"
+	Via            string     `json:"via"`
+	Relay          string     `json:"relay"`
+	CurAddr        string     `json:"curAddr,omitempty"`
+	PeerRelay      string     `json:"peerRelay,omitempty"`
+	AllowedIPs     []string   `json:"allowedIPs"`
+	RxBytes        int64      `json:"rxBytes"`
+	TxBytes        int64      `json:"txBytes"`
+	LatencyMs      *float64   `json:"latencyMs,omitempty"`
+	PingCheckedAt  *time.Time `json:"pingCheckedAt,omitempty"`
+	LastSeen       *time.Time `json:"lastSeen,omitempty"`
+	ExitNodeOption bool       `json:"exitNodeOption"`
+}
+
+type pingEntry struct {
+	latencyMs float64
+	via       string
+	connType  string
+	checkedAt time.Time
+	ok        bool
+}
+
+// Aggregator fetches read-only status snapshots, computes live B/s rates, and caches bounded pings.
+type Aggregator struct {
+	client tailscale.Client
+	mode   string
+
+	mu            sync.Mutex
+	hasPrevSample bool
+	prevSampleAt  time.Time
+	prevTotalRx   int64
+	prevTotalTx   int64
+	lastRxBps     float64
+	lastTxBps     float64
+
+	pingMu          sync.Mutex
+	pingCache       map[string]pingEntry
+	inFlight        map[string]bool
+	lastPingAllAt   time.Time
+	activePingCount int
+}
+
+// NewAggregator constructs a new dashboard aggregator.
+func NewAggregator(client tailscale.Client, mode string) *Aggregator {
+	return &Aggregator{
+		client:    client,
+		mode:      mode,
+		pingCache: make(map[string]pingEntry),
+		inFlight:  make(map[string]bool),
+	}
+}
+
+// GetDashboard returns the current sanitized snapshot immediately and schedules
+// background ping refreshes for any online peers whose cache has expired.
+func (a *Aggregator) GetDashboard(ctx context.Context) (*DashboardView, error) {
+	status, err := a.client.Status(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	view, staleIPs := a.buildView(status)
+	if len(staleIPs) > 0 {
+		a.schedulePings(staleIPs, false)
+	}
+	return view, nil
+}
+
+// TriggerPingAll forces a rate-limited ping pass across all online peers.
+func (a *Aggregator) TriggerPingAll(ctx context.Context) (*DashboardView, error) {
+	status, err := a.client.Status(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	onlineIPs := extractOnlineIPs(status)
+	if len(onlineIPs) > 0 {
+		a.pingMu.Lock()
+		canTrigger := time.Since(a.lastPingAllAt) >= pingCooldown
+		if canTrigger {
+			a.lastPingAllAt = time.Now()
+		}
+		a.pingMu.Unlock()
+
+		if canTrigger {
+			done := a.schedulePings(onlineIPs, true)
+			timer := time.NewTimer(pingAllMaxWait)
+			defer timer.Stop()
+			select {
+			case <-done:
+			case <-timer.C:
+			case <-ctx.Done():
+			}
+		}
+	}
+
+	view, _ := a.buildView(status)
+	return view, nil
+}
+
+func (a *Aggregator) buildView(status *tailscale.StatusResponse) (*DashboardView, []string) {
+	now := time.Now().UTC()
+
+	selfIP := firstIPv4(status.Self.TailscaleIPs)
+	magicEnabled := status.CurrentTailnet != nil && status.CurrentTailnet.MagicDNSEnabled
+	subnetRouter := hasSubnetRoute(status.Self.AllowedIPs)
+
+	var totalRx, totalTx int64
+	peers := make([]PeerView, 0, len(status.Peer))
+	var staleIPs []string
+	onlinePeers := 0
+	directCount := 0
+	relayCount := 0
+
+	a.pingMu.Lock()
+	pinging := a.activePingCount > 0
+	for id, p := range status.Peer {
+		totalRx += p.RxBytes
+		totalTx += p.TxBytes
+
+		ip := firstIPv4(p.TailscaleIPs)
+		connType, via := inferConnection(p)
+
+		var latencyMs *float64
+		var checkedAt *time.Time
+
+		if p.Online {
+			onlinePeers++
+			if ip != "" {
+				entry, exists := a.pingCache[ip]
+				if !exists || time.Since(entry.checkedAt) >= pingCacheTTL {
+					staleIPs = append(staleIPs, ip)
+				}
+				if exists && entry.ok {
+					ms := math.Round(entry.latencyMs*10) / 10
+					latencyMs = &ms
+					t := entry.checkedAt
+					checkedAt = &t
+					if entry.connType != "" {
+						connType = entry.connType
+					}
+					if entry.via != "" {
+						via = entry.via
+					}
+				}
+			}
+			if connType == "direct" {
+				directCount++
+			} else if connType == "relay" || connType == "peer-relay" {
+				relayCount++
+			}
+		}
+
+		var lastSeen *time.Time
+		if !p.LastSeen.IsZero() {
+			t := p.LastSeen.UTC()
+			lastSeen = &t
+		}
+
+		peers = append(peers, PeerView{
+			ID:             id,
+			HostName:       strings.TrimSpace(p.HostName),
+			DNSName:        strings.TrimSuffix(p.DNSName, "."),
+			IP:             ip,
+			OS:             strings.TrimSpace(p.OS),
+			Online:         p.Online,
+			Active:         p.Active,
+			ConnectionType: connType,
+			Via:            via,
+			Relay:          strings.TrimSpace(p.Relay),
+			CurAddr:        strings.TrimSpace(p.CurAddr),
+			PeerRelay:      strings.TrimSpace(p.PeerRelay),
+			AllowedIPs:     sanitizeAllowedIPs(p.AllowedIPs),
+			RxBytes:        p.RxBytes,
+			TxBytes:        p.TxBytes,
+			LatencyMs:      latencyMs,
+			PingCheckedAt:  checkedAt,
+			LastSeen:       lastSeen,
+			ExitNodeOption: p.ExitNodeOption,
+		})
+	}
+	a.pingMu.Unlock()
+
+	sortPeers(peers)
+
+	rxBps, txBps := a.computeRates(now, totalRx, totalTx)
+
+	totalNodes := len(peers) + 1
+	onlineNodes := onlinePeers
+	if status.BackendState == "Running" || status.Self.Online || selfIP != "" {
+		onlineNodes++
+	}
+
+	view := &DashboardView{
+		Mode:      a.mode,
+		UpdatedAt: now,
+		Pinging:   pinging,
+		Summary: SummaryView{
+			Online:      onlineNodes,
+			Total:       totalNodes,
+			DirectCount: directCount,
+			RelayCount:  relayCount,
+		},
+		Traffic: TrafficView{
+			RxBps:   rxBps,
+			TxBps:   txBps,
+			TotalRx: totalRx,
+			TotalTx: totalTx,
+		},
+		Self: SelfView{
+			HostName:        strings.TrimSpace(status.Self.HostName),
+			DNSName:         strings.TrimSuffix(status.Self.DNSName, "."),
+			IP:              selfIP,
+			IPs:             append([]string(nil), status.Self.TailscaleIPs...),
+			OS:              strings.TrimSpace(status.Self.OS),
+			Relay:           strings.TrimSpace(status.Self.Relay),
+			Version:         strings.TrimSpace(status.Version),
+			BackendState:    strings.TrimSpace(status.BackendState),
+			MagicDNSEnabled: magicEnabled,
+			SubnetRouter:    subnetRouter,
+			ExitNodeOption:  status.Self.ExitNodeOption,
+			AllowedIPs:      sanitizeAllowedIPs(status.Self.AllowedIPs),
+		},
+		Peers: peers,
+	}
+	return view, staleIPs
+}
+
+func (a *Aggregator) computeRates(now time.Time, totalRx, totalTx int64) (float64, float64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if !a.hasPrevSample {
+		a.hasPrevSample = true
+		a.prevSampleAt = now
+		a.prevTotalRx = totalRx
+		a.prevTotalTx = totalTx
+		return 0, 0
+	}
+
+	elapsed := now.Sub(a.prevSampleAt).Seconds()
+	if elapsed < 0.2 {
+		return a.lastRxBps, a.lastTxBps
+	}
+
+	rxDelta := totalRx - a.prevTotalRx
+	txDelta := totalTx - a.prevTotalTx
+	if rxDelta < 0 {
+		rxDelta = 0
+	}
+	if txDelta < 0 {
+		txDelta = 0
+	}
+
+	a.prevSampleAt = now
+	a.prevTotalRx = totalRx
+	a.prevTotalTx = totalTx
+	a.lastRxBps = math.Round(float64(rxDelta) / elapsed)
+	a.lastTxBps = math.Round(float64(txDelta) / elapsed)
+	return a.lastRxBps, a.lastTxBps
+}
+
+func (a *Aggregator) schedulePings(ips []string, force bool) <-chan struct{} {
+	done := make(chan struct{})
+
+	var targets []string
+	a.pingMu.Lock()
+	seen := make(map[string]struct{}, len(ips))
+	for _, ip := range ips {
+		if ip == "" {
+			continue
+		}
+		if _, dup := seen[ip]; dup {
+			continue
+		}
+		seen[ip] = struct{}{}
+		if a.inFlight[ip] {
+			continue
+		}
+		if !force {
+			if e, ok := a.pingCache[ip]; ok && time.Since(e.checkedAt) < pingCacheTTL {
+				continue
+			}
+		}
+		a.inFlight[ip] = true
+		targets = append(targets, ip)
+	}
+	if len(targets) == 0 {
+		a.pingMu.Unlock()
+		close(done)
+		return done
+	}
+	a.activePingCount += len(targets)
+	a.pingMu.Unlock()
+
+	go func() {
+		defer close(done)
+		sem := make(chan struct{}, pingMaxConcurrency)
+		var wg sync.WaitGroup
+
+		for _, ip := range targets {
+			wg.Add(1)
+			go func(peerIP string) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+
+				ctx, cancel := context.WithTimeout(context.Background(), 3200*time.Millisecond)
+				res, err := a.client.Ping(ctx, peerIP)
+				cancel()
+
+				entry := pingEntry{checkedAt: time.Now().UTC()}
+				if err == nil && res != nil && res.Err == "" && res.LatencySeconds > 0 {
+					entry.ok = true
+					entry.latencyMs = res.LatencySeconds * 1000.0
+					switch {
+					case res.PeerRelay != "":
+						entry.connType = "peer-relay"
+						entry.via = "对等中继"
+					case res.Endpoint != "":
+						entry.connType = "direct"
+						entry.via = "直连"
+					case res.DERPRegionCode != "":
+						entry.connType = "relay"
+						entry.via = "DERP · " + strings.ToLower(res.DERPRegionCode)
+					default:
+						entry.connType = "relay"
+						entry.via = "DERP"
+					}
+				} else {
+					a.pingMu.Lock()
+					prev, hasPrev := a.pingCache[peerIP]
+					a.pingMu.Unlock()
+					if hasPrev && prev.ok {
+						entry = prev
+						entry.checkedAt = time.Now().UTC()
+					}
+				}
+
+				a.pingMu.Lock()
+				a.pingCache[peerIP] = entry
+				delete(a.inFlight, peerIP)
+				if a.activePingCount > 0 {
+					a.activePingCount--
+				}
+				a.pingMu.Unlock()
+			}(ip)
+		}
+		wg.Wait()
+	}()
+
+	return done
+}
+
+func inferConnection(p tailscale.PeerStatus) (connType, via string) {
+	if !p.Online {
+		return "offline", "离线"
+	}
+	if p.PeerRelay != "" {
+		return "peer-relay", "对等中继"
+	}
+	if p.CurAddr != "" {
+		return "direct", "直连"
+	}
+	if p.Relay != "" {
+		return "relay", "DERP · " + strings.ToLower(p.Relay)
+	}
+	return "relay", "DERP"
+}
+
+func extractOnlineIPs(status *tailscale.StatusResponse) []string {
+	var ips []string
+	for _, p := range status.Peer {
+		if !p.Online {
+			continue
+		}
+		if ip := firstIPv4(p.TailscaleIPs); ip != "" {
+			ips = append(ips, ip)
+		}
+	}
+	return ips
+}
+
+func firstIPv4(ips []string) string {
+	for _, raw := range ips {
+		addr, err := netip.ParseAddr(strings.TrimSpace(raw))
+		if err == nil && addr.Is4() {
+			return addr.String()
+		}
+	}
+	if len(ips) > 0 {
+		return strings.TrimSpace(ips[0])
+	}
+	return ""
+}
+
+func hasSubnetRoute(allowed []string) bool {
+	for _, raw := range allowed {
+		p, err := netip.ParsePrefix(strings.TrimSpace(raw))
+		if err != nil {
+			continue
+		}
+		if p.Addr().Is4() && p.Bits() < 32 {
+			return true
+		}
+		if p.Addr().Is6() && p.Bits() < 128 {
+			return true
+		}
+	}
+	return false
+}
+
+func sanitizeAllowedIPs(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, raw := range in {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func sortPeers(peers []PeerView) {
+	sort.Slice(peers, func(i, j int) bool {
+		a, b := peers[i], peers[j]
+		if a.Online != b.Online {
+			return a.Online
+		}
+		if a.Online {
+			if a.LatencyMs != nil && b.LatencyMs != nil && *a.LatencyMs != *b.LatencyMs {
+				return *a.LatencyMs < *b.LatencyMs
+			}
+			if (a.LatencyMs != nil) != (b.LatencyMs != nil) {
+				return a.LatencyMs != nil
+			}
+		} else {
+			if a.LastSeen != nil && b.LastSeen != nil && !a.LastSeen.Equal(*b.LastSeen) {
+				return a.LastSeen.After(*b.LastSeen)
+			}
+		}
+		return strings.ToLower(a.HostName) < strings.ToLower(b.HostName)
+	})
+}

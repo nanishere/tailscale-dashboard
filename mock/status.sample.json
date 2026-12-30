@@ -1,0 +1,169 @@
+{
+  "Version": "1.82.0",
+  "BackendState": "Running",
+  "CurrentTailnet": {
+    "Name": "home-lab.ts.net",
+    "MagicDNSSuffix": "tailnet-demo.ts.net",
+    "MagicDNSEnabled": true
+  },
+  "Self": {
+    "ID": "node-self",
+    "HostName": "synology-nas",
+    "DNSName": "synology-nas.tailnet-demo.ts.net.",
+    "OS": "linux",
+    "TailscaleIPs": [
+      "100.68.222.73",
+      "fd7a:115c:a1e0::73"
+    ],
+    "AllowedIPs": [
+      "100.68.222.73/32",
+      "192.168.31.0/24"
+    ],
+    "CurAddr": "",
+    "Relay": "hkg",
+    "RxBytes": 0,
+    "TxBytes": 0,
+    "Online": true,
+    "Active": true,
+    "ExitNode": false,
+    "ExitNodeOption": true
+  },
+  "Peer": {
+    "peer-macbook": {
+      "ID": "peer-macbook",
+      "HostName": "macbook-pro",
+      "DNSName": "macbook-pro.tailnet-demo.ts.net.",
+      "OS": "macOS",
+      "TailscaleIPs": [
+        "100.68.222.12"
+      ],
+      "AllowedIPs": [
+        "100.68.222.12/32"
+      ],
+      "CurAddr": "192.168.31.104:41641",
+      "Relay": "hkg",
+      "RxBytes": 428590120,
+      "TxBytes": 195420310,
+      "LastSeen": "2026-12-30T13:45:00Z",
+      "Online": true,
+      "Active": true
+    },
+    "peer-win": {
+      "ID": "peer-win",
+      "HostName": "win-workstation",
+      "DNSName": "win-workstation.tailnet-demo.ts.net.",
+      "OS": "windows",
+      "TailscaleIPs": [
+        "100.68.222.24"
+      ],
+      "AllowedIPs": [
+        "100.68.222.24/32"
+      ],
+      "CurAddr": "203.0.113.18:51820",
+      "Relay": "tok",
+      "RxBytes": 1824910300,
+      "TxBytes": 742100400,
+      "LastSeen": "2026-12-30T13:44:58Z",
+      "Online": true,
+      "Active": true
+    },
+    "peer-iphone": {
+      "ID": "peer-iphone",
+      "HostName": "iphone-16",
+      "DNSName": "iphone-16.tailnet-demo.ts.net.",
+      "OS": "iOS",
+      "TailscaleIPs": [
+        "100.68.222.37"
+      ],
+      "AllowedIPs": [
+        "100.68.222.37/32"
+      ],
+      "CurAddr": "198.51.100.42:41641",
+      "Relay": "hkg",
+      "RxBytes": 91234000,
+      "TxBytes": 28410000,
+      "LastSeen": "2026-12-30T13:44:50Z",
+      "Online": true,
+      "Active": true
+    },
+    "peer-hk-relay": {
+      "ID": "peer-hk-relay",
+      "HostName": "hk-vps-relay",
+      "DNSName": "hk-vps-relay.tailnet-demo.ts.net.",
+      "OS": "linux",
+      "TailscaleIPs": [
+        "100.68.222.49"
+      ],
+      "AllowedIPs": [
+        "100.68.222.49/32",
+        "10.10.0.0/16"
+      ],
+      "CurAddr": "",
+      "Relay": "hkg",
+      "RxBytes": 312040000,
+      "TxBytes": 188230000,
+      "LastSeen": "2026-12-30T13:44:45Z",
+      "Online": true,
+      "Active": true,
+      "ExitNodeOption": true
+    },
+    "peer-ipad": {
+      "ID": "peer-ipad",
+      "HostName": "ipad-air",
+      "DNSName": "ipad-air.tailnet-demo.ts.net.",
+      "OS": "iOS",
+      "TailscaleIPs": [
+        "100.68.222.61"
+      ],
+      "AllowedIPs": [
+        "100.68.222.61/32"
+      ],
+      "CurAddr": "",
+      "Relay": "sfo",
+      "PeerRelay": "100.68.222.49:40000",
+      "RxBytes": 44120000,
+      "TxBytes": 15200000,
+      "LastSeen": "2026-12-30T13:44:10Z",
+      "Online": true,
+      "Active": false
+    },
+    "peer-pixel": {
+      "ID": "peer-pixel",
+      "HostName": "pixel-phone",
+      "DNSName": "pixel-phone.tailnet-demo.ts.net.",
+      "OS": "android",
+      "TailscaleIPs": [
+        "100.68.222.88"
+      ],
+      "AllowedIPs": [
+        "100.68.222.88/32"
+      ],
+      "CurAddr": "",
+      "Relay": "hkg",
+      "RxBytes": 18230000,
+      "TxBytes": 7410000,
+      "LastSeen": "2026-12-30T10:20:00Z",
+      "Online": false,
+      "Active": false
+    },
+    "peer-atv": {
+      "ID": "peer-atv",
+      "HostName": "home-atv",
+      "DNSName": "home-atv.tailnet-demo.ts.net.",
+      "OS": "tvOS",
+      "TailscaleIPs": [
+        "100.68.222.95"
+      ],
+      "AllowedIPs": [
+        "100.68.222.95/32"
+      ],
+      "CurAddr": "",
+      "Relay": "tok",
+      "RxBytes": 549010000,
+      "TxBytes": 62300000,
+      "LastSeen": "2026-12-28T16:05:00Z",
+      "Online": false,
+      "Active": false
+    }
+  }
+}

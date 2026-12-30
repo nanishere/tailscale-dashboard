@@ -1,0 +1,18 @@
+# Binaries
+bin/
+dist/
+tailscale-dashboard
+*.test
+
+# OS / Editor
+.DS_Store
+.idea/
+.vscode/
+
+# Local env overrides
+.env
+.env.local
+
+# Screenshot / temporary artifacts
+tmp/
+screenshots/
