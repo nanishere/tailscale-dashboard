@@ -1,7 +1,9 @@
 services:
   tailscale-dashboard:
+    # 群晖直接拉取 Docker Hub 镜像时，在 .env 中设置：
+    # TS_DASHBOARD_IMAGE=你的DockerHub用户名/tailscale-dashboard:latest
+    image: ${TS_DASHBOARD_IMAGE:-tailscale-dashboard:local}
     build: .
-    image: tailscale-dashboard:local
     container_name: tailscale-dashboard
     restart: unless-stopped
     read_only: true

@@ -52,6 +52,23 @@ stat -c '%u:%g %a %n' /var/run/tailscale/tailscaled.sock
 
 ### 3. 启动容器
 
+**方式 A：直接拉取 Docker Hub 预构建镜像（推荐）**
+
+仓库已配置 GitHub Actions（`.github/workflows/docker-publish.yml`），推送到 `main` 或打 `v*` 标签会自动构建 `linux/amd64` 与 `linux/arm64` 双架构镜像。在群晖 `.env` 中填入镜像名后启动即可：
+
+```bash
+cat <<'EOF' > .env
+TS_DASHBOARD_IMAGE=你的DockerHub用户名/tailscale-dashboard:latest
+TS_SOCKET_PATH=/volume1/ssd_new/docker/tailscale/run/tailscaled.sock
+EOF
+
+docker compose pull
+docker compose up -d
+docker compose logs -f
+```
+
+**方式 B：在群晖本地源码构建**
+
 ```bash
 docker compose up -d --build
 docker compose logs -f
