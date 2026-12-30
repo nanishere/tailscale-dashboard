@@ -58,6 +58,7 @@ type stunCacheEntry struct {
 type STUNService struct {
 	client   tailscale.Client
 	mockMode bool
+	events   *EventLog
 
 	mu      sync.Mutex
 	cache   map[string]stunCacheEntry
@@ -65,10 +66,11 @@ type STUNService struct {
 }
 
 // NewSTUNService constructs a STUNService.
-func NewSTUNService(client tailscale.Client, mockMode bool) *STUNService {
+func NewSTUNService(client tailscale.Client, mockMode bool, events *EventLog) *STUNService {
 	return &STUNService{
 		client:   client,
 		mockMode: mockMode,
+		events:   events,
 		cache:    make(map[string]stunCacheEntry),
 	}
 }
@@ -161,6 +163,9 @@ func (s *STUNService) ProbeAll(ctx context.Context) (*STUNListView, error) {
 		}(n)
 	}
 	wg.Wait()
+	if s.events != nil {
+		s.events.Add("info", "stun", fmt.Sprintf("完成 %d 个自定义 STUN/DERP 节点探测", len(nodes)))
+	}
 
 	return s.GetNodes(ctx)
 }

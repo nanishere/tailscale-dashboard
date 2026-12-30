@@ -39,10 +39,11 @@ type FileService struct {
 	client         tailscale.Client
 	maxUploadBytes int64
 	saveDir        string
+	events         *EventLog
 }
 
 // NewFileService creates a Taildrop FileService.
-func NewFileService(client tailscale.Client, maxUploadBytes int64, saveDir string) *FileService {
+func NewFileService(client tailscale.Client, maxUploadBytes int64, saveDir string, events *EventLog) *FileService {
 	if maxUploadBytes <= 0 {
 		maxUploadBytes = DefaultMaxUploadBytes
 	}
@@ -50,6 +51,7 @@ func NewFileService(client tailscale.Client, maxUploadBytes int64, saveDir strin
 		client:         client,
 		maxUploadBytes: maxUploadBytes,
 		saveDir:        strings.TrimSpace(saveDir),
+		events:         events,
 	}
 }
 
@@ -153,8 +155,10 @@ func (s *FileService) SendFile(ctx context.Context, targetID, rawFilename string
 	}
 
 	if err := s.client.PutFile(ctx, targetID, cleanName, tmp, written); err != nil {
+		s.events.Add("error", "file", fmt.Sprintf("发送失败：%s", cleanName))
 		return "", 0, err
 	}
+	s.events.Add("info", "file", fmt.Sprintf("已发送 %s（%d B）", cleanName, written))
 	return cleanName, written, nil
 }
 
@@ -186,6 +190,7 @@ func (s *FileService) DownloadWaitingFile(ctx context.Context, rawName string, w
 		return err
 	}
 	_ = s.client.DeleteWaitingFile(ctx, cleanName)
+	s.events.Add("info", "file", fmt.Sprintf("已下载并清理收件箱文件：%s", cleanName))
 	return nil
 }
 
@@ -249,6 +254,7 @@ func (s *FileService) SaveWaitingFile(ctx context.Context, rawName string) (stri
 	cleanupTmp = false
 
 	_ = s.client.DeleteWaitingFile(ctx, cleanName)
+	s.events.Add("info", "file", fmt.Sprintf("已保存到 NAS 目录：%s", destName))
 	return destName, nil
 }
 

@@ -10,22 +10,24 @@ import (
 	"tailscale-dashboard/internal/service"
 )
 
-// Server exposes the dashboard read-only API, optional Taildrop file endpoints, STUN endpoints, and embedded SPA assets.
+// Server exposes the dashboard read-only API, optional Taildrop file endpoints, STUN endpoints, logs, and embedded SPA assets.
 type Server struct {
 	agg     *service.Aggregator
 	files   *service.FileService
 	stun    *service.STUNService
+	events  *service.EventLog
 	static  http.Handler
 	mux     *http.ServeMux
 	webRoot fs.FS
 }
 
 // NewServer constructs an HTTP server handler with security headers and static asset fallback.
-func NewServer(agg *service.Aggregator, files *service.FileService, stun *service.STUNService, webRoot fs.FS) *Server {
+func NewServer(agg *service.Aggregator, files *service.FileService, stun *service.STUNService, events *service.EventLog, webRoot fs.FS) *Server {
 	s := &Server{
 		agg:     agg,
 		files:   files,
 		stun:    stun,
+		events:  events,
 		static:  http.FileServer(http.FS(webRoot)),
 		mux:     http.NewServeMux(),
 		webRoot: webRoot,
@@ -34,6 +36,7 @@ func NewServer(agg *service.Aggregator, files *service.FileService, stun *servic
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.mux.HandleFunc("GET /api/dashboard", s.handleDashboard)
 	s.mux.HandleFunc("POST /api/ping", s.handlePingAll)
+	s.mux.HandleFunc("GET /api/logs", s.handleLogs)
 
 	if stun != nil {
 		s.mux.HandleFunc("GET /api/stun", s.handleSTUNList)
@@ -87,6 +90,13 @@ func (s *Server) handlePingAll(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, view)
+}
+
+func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	entries := s.events.List(q.Get("category"), q.Get("q"))
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"events": entries})
 }
 
 func (s *Server) handleSTUNList(w http.ResponseWriter, r *http.Request) {

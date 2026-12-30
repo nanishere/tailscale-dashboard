@@ -86,7 +86,7 @@ func TestSTUNFilterAndRealUDPProbe(t *testing.T) {
 		},
 	}
 
-	svc := NewSTUNService(client, false)
+	svc := NewSTUNService(client, false, nil)
 
 	initial, err := svc.GetNodes(context.Background())
 	if err != nil {

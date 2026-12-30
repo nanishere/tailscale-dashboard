@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"net/netip"
 	"sort"
@@ -19,15 +20,25 @@ const (
 	pingAllMaxWait     = 3500 * time.Millisecond
 )
 
+// Capabilities tells the frontend which features are supported by the active data source.
+type Capabilities struct {
+	LiveTraffic bool `json:"liveTraffic"`
+	Ping        bool `json:"ping"`
+	Taildrop    bool `json:"taildrop"`
+	STUN        bool `json:"stun"`
+}
+
 // DashboardView is the strictly sanitized read-only payload returned to the frontend.
 type DashboardView struct {
-	Mode      string      `json:"mode"`
-	UpdatedAt time.Time   `json:"updatedAt"`
-	Pinging   bool        `json:"pinging"`
-	Summary   SummaryView `json:"summary"`
-	Traffic   TrafficView `json:"traffic"`
-	Self      SelfView    `json:"self"`
-	Peers     []PeerView  `json:"peers"`
+	Mode         string       `json:"mode"`
+	UpdatedAt    time.Time    `json:"updatedAt"`
+	Pinging      bool         `json:"pinging"`
+	Capabilities Capabilities `json:"capabilities"`
+	Health       []string     `json:"health,omitempty"`
+	Summary      SummaryView  `json:"summary"`
+	Traffic      TrafficView  `json:"traffic"`
+	Self         SelfView     `json:"self"`
+	Peers        []PeerView   `json:"peers"`
 }
 
 // SummaryView holds aggregate counts.
@@ -96,10 +107,19 @@ type pingEntry struct {
 	ok        bool
 }
 
+type peerSnapshot struct {
+	name     string
+	online   bool
+	connType string
+	via      string
+}
+
 // Aggregator fetches read-only status snapshots, computes live B/s rates, and caches bounded pings.
 type Aggregator struct {
 	client tailscale.Client
 	mode   string
+	caps   Capabilities
+	events *EventLog
 
 	mu            sync.Mutex
 	hasPrevSample bool
@@ -108,6 +128,8 @@ type Aggregator struct {
 	prevTotalTx   int64
 	lastRxBps     float64
 	lastTxBps     float64
+	prevPeers     map[string]peerSnapshot
+	prevHealth    map[string]struct{}
 
 	pingMu          sync.Mutex
 	pingCache       map[string]pingEntry
@@ -117,12 +139,16 @@ type Aggregator struct {
 }
 
 // NewAggregator constructs a new dashboard aggregator.
-func NewAggregator(client tailscale.Client, mode string) *Aggregator {
+func NewAggregator(client tailscale.Client, mode string, caps Capabilities, events *EventLog) *Aggregator {
 	return &Aggregator{
-		client:    client,
-		mode:      mode,
-		pingCache: make(map[string]pingEntry),
-		inFlight:  make(map[string]bool),
+		client:     client,
+		mode:       mode,
+		caps:       caps,
+		events:     events,
+		prevPeers:  make(map[string]peerSnapshot),
+		prevHealth: make(map[string]struct{}),
+		pingCache:  make(map[string]pingEntry),
+		inFlight:   make(map[string]bool),
 	}
 }
 
@@ -146,6 +172,10 @@ func (a *Aggregator) TriggerPingAll(ctx context.Context) (*DashboardView, error)
 	}
 
 	onlineIPs := extractOnlineIPs(status)
+	if !a.caps.Ping {
+		view, _ := a.buildView(status)
+		return view, nil
+	}
 	if len(onlineIPs) > 0 {
 		a.pingMu.Lock()
 		canTrigger := time.Since(a.lastPingAllAt) >= pingCooldown
@@ -277,7 +307,12 @@ func (a *Aggregator) buildView(status *tailscale.StatusResponse) (*DashboardView
 
 	sortPeers(peers)
 
-	rxBps, txBps := a.computeRates(now, totalRx, totalTx)
+	a.recordTransitions(status.Health, peers)
+
+	var rxBps, txBps float64
+	if a.caps.LiveTraffic {
+		rxBps, txBps = a.computeRates(now, totalRx, totalTx)
+	}
 
 	totalNodes := len(peers) + 1
 	onlineNodes := onlinePeers
@@ -294,9 +329,11 @@ func (a *Aggregator) buildView(status *tailscale.StatusResponse) (*DashboardView
 	}
 
 	view := &DashboardView{
-		Mode:      a.mode,
-		UpdatedAt: now,
-		Pinging:   pinging,
+		Mode:         a.mode,
+		UpdatedAt:    now,
+		Pinging:      pinging,
+		Capabilities: a.caps,
+		Health:       append([]string(nil), status.Health...),
 		Summary: SummaryView{
 			Online:      onlineNodes,
 			Total:       totalNodes,
@@ -445,9 +482,66 @@ func (a *Aggregator) schedulePings(ips []string, force bool) <-chan struct{} {
 			}(ip)
 		}
 		wg.Wait()
+		if a.events != nil {
+			a.events.Add("info", "ping", fmt.Sprintf("完成 %d 台在线节点测速", len(targets)))
+		}
 	}()
 
 	return done
+}
+
+func (a *Aggregator) recordTransitions(health []string, peers []PeerView) {
+	if a.events == nil {
+		return
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	curHealth := make(map[string]struct{}, len(health))
+	for _, h := range health {
+		msg := strings.TrimSpace(h)
+		if msg == "" {
+			continue
+		}
+		curHealth[msg] = struct{}{}
+		if _, seen := a.prevHealth[msg]; !seen {
+			a.events.Add("warn", "health", msg)
+		}
+	}
+	a.prevHealth = curHealth
+
+	firstSnapshot := len(a.prevPeers) == 0
+	nextPeers := make(map[string]peerSnapshot, len(peers))
+	for _, p := range peers {
+		snap := peerSnapshot{
+			name:     p.HostName,
+			online:   p.Online,
+			connType: p.ConnectionType,
+			via:      p.Via,
+		}
+		nextPeers[p.ID] = snap
+		if firstSnapshot {
+			continue
+		}
+		prev, existed := a.prevPeers[p.ID]
+		if !existed {
+			a.events.Add("info", "network", fmt.Sprintf("发现新节点 %s（%s）", p.HostName, p.IP))
+			continue
+		}
+		if prev.online != p.Online {
+			if p.Online {
+				a.events.Add("info", "network", fmt.Sprintf("%s 已上线（%s）", p.HostName, p.Via))
+			} else {
+				a.events.Add("warn", "network", fmt.Sprintf("%s 已离线", p.HostName))
+			}
+			continue
+		}
+		if p.Online && prev.connType != p.ConnectionType && prev.connType != "offline" {
+			a.events.Add("info", "network", fmt.Sprintf("%s 链路切换为 %s", p.HostName, p.Via))
+		}
+	}
+	a.prevPeers = nextPeers
 }
 
 func machineName(dnsName, osHostName string) string {

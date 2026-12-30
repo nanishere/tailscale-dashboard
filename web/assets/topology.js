@@ -1,24 +1,19 @@
 (() => {
+  // Logarithmic radar rings (original telemetry style — circular hairline rings + compass ticks)
   const RING_MARKS = [
-    { ms: 10, label: "10 ms", r: 0.31 },
-    { ms: 50, label: "50 ms", r: 0.50 },
-    { ms: 200, label: "200 ms", r: 0.69 },
+    { ms: 10, label: "10 ms", r: 0.30 },
+    { ms: 50, label: "50 ms", r: 0.56 },
+    { ms: 200, label: "200 ms", r: 0.80 },
   ];
 
   function latencyToNormRadius(peer, isMobile) {
-    const innerMin = isMobile ? 0.33 : 0.25;
-    if (!peer.online) return isMobile ? 0.80 : 0.78;
-    const ms = typeof peer.latencyMs === "number" ? peer.latencyMs : peer.connectionType === "direct" ? 28 : 95;
-    if (ms <= 10) {
-      return innerMin + (ms / 10) * 0.08;
-    }
-    if (ms <= 50) {
-      return Math.max(innerMin + 0.11, 0.36) + ((ms - 10) / 40) * 0.16;
-    }
-    if (ms <= 200) {
-      return Math.max(innerMin + 0.25, 0.52) + ((ms - 50) / 150) * 0.17;
-    }
-    return Math.min(0.76, 0.69 + (ms - 200) / 800);
+    const inner = isMobile ? 0.34 : 0.28;
+    if (!peer.online) return 0.92;
+    const ms = typeof peer.latencyMs === "number" ? peer.latencyMs : peer.connectionType === "direct" ? 26 : 92;
+    if (ms <= 10) return inner + (ms / 10) * 0.08;
+    if (ms <= 50) return 0.36 + ((ms - 10) / 40) * 0.20;
+    if (ms <= 200) return 0.56 + ((ms - 50) / 150) * 0.24;
+    return Math.min(0.88, 0.80 + (ms - 200) / 800);
   }
 
   function hashAngle(str) {
@@ -30,30 +25,43 @@
     return Math.abs(h) % 360;
   }
 
-  function connColor(type) {
+  function connColor(type, isLight) {
     switch (type) {
       case "direct":
-        return "#10b981";
+        return isLight ? "#0d9488" : "#14b8a6";
       case "relay":
-        return "#f59e0b";
+        return isLight ? "#d97706" : "#f59e0b";
       case "peer-relay":
-        return "#818cf8";
+        return isLight ? "#4f46e5" : "#818cf8";
       default:
-        return "#475569";
+        return isLight ? "#94a3b8" : "#475569";
     }
   }
 
   function drawRoundedRect(ctx, x, y, w, h, r) {
+    const cr = Math.max(0, Math.min(r, w / 2, h / 2));
     ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.lineTo(x + w - r, y);
-    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-    ctx.lineTo(x + w, y + h - r);
-    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-    ctx.lineTo(x + r, y + h);
-    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-    ctx.lineTo(x, y + r);
-    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.moveTo(x + cr, y);
+    ctx.lineTo(x + w - cr, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + cr);
+    ctx.lineTo(x + w, y + h - cr);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - cr, y + h);
+    ctx.lineTo(x + cr, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - cr);
+    ctx.lineTo(x, y + cr);
+    ctx.quadraticCurveTo(x, y, x + cr, y);
+    ctx.closePath();
+  }
+
+  function drawHexagon(ctx, cx, cy, r) {
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (Math.PI / 3) * i - Math.PI / 6;
+      const x = cx + Math.cos(a) * r;
+      const y = cy + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
     ctx.closePath();
   }
 
@@ -115,9 +123,7 @@
       const endDrag = (e) => {
         if (this.dragging && !this.dragMoved) {
           const hit = this.hitTest(e.clientX, e.clientY);
-          if (hit && this.onSelectNode) {
-            this.onSelectNode(hit.raw, hit.isSelf);
-          }
+          if (hit && this.onSelectNode) this.onSelectNode(hit.raw, hit.isSelf);
         }
         this.dragging = false;
       };
@@ -133,8 +139,7 @@
         "wheel",
         (e) => {
           e.preventDefault();
-          const factor = e.deltaY < 0 ? 1.1 : 0.9;
-          this.zoomBy(factor);
+          this.zoomBy(e.deltaY < 0 ? 1.1 : 0.9);
         },
         { passive: false }
       );
@@ -154,24 +159,10 @@
       }
     }
 
-    setPrivacy(enabled) {
-      this.privacy = enabled;
-    }
-
-    setData(data) {
-      this.data = data;
-      this.layoutNodes();
-    }
-
-    zoomBy(factor) {
-      this.zoom = Math.max(0.6, Math.min(2.2, this.zoom * factor));
-    }
-
-    resetView() {
-      this.zoom = 1;
-      this.panX = 0;
-      this.panY = 0;
-    }
+    setPrivacy(enabled) { this.privacy = enabled; }
+    setData(data) { this.data = data; this.layoutNodes(); }
+    zoomBy(factor) { this.zoom = Math.max(0.65, Math.min(2.2, this.zoom * factor)); }
+    resetView() { this.zoom = 1; this.panX = 0; this.panY = 0; }
 
     resize() {
       const rect = this.canvas.parentElement.getBoundingClientRect();
@@ -186,33 +177,26 @@
     }
 
     layoutNodes() {
-      if (!this.data) {
-        this.nodes = [];
-        return;
-      }
-
+      if (!this.data) { this.nodes = []; return; }
       const peers = this.data.peers || [];
       const count = peers.length;
-      const ordered = [...peers];
-      const isMobile = this.width < 720;
+      const isMobile = this.width < 780;
 
-      // Distribute peers around the circle evenly so labels stay readable.
-      const baseAngles = ordered.map((p, idx) => {
-        const golden = -125 + idx * (360 / Math.max(count, 1));
-        const jitter = ((hashAngle(p.id || p.hostName) % 10) - 5);
-        return ((golden + jitter) * Math.PI) / 180;
+      this.nodes = peers.map((peer, idx) => {
+        const base = -140 + idx * (360 / Math.max(count, 1));
+        const jitter = (hashAngle(peer.id || peer.hostName) % 12) - 6;
+        return {
+          id: peer.id,
+          raw: peer,
+          isSelf: false,
+          normR: latencyToNormRadius(peer, isMobile),
+          angle: ((base + jitter) * Math.PI) / 180,
+          sx: 0,
+          sy: 0,
+          w: isMobile ? 104 : 132,
+          h: isMobile ? 30 : 34,
+        };
       });
-
-      this.nodes = ordered.map((peer, idx) => ({
-        id: peer.id,
-        raw: peer,
-        isSelf: false,
-        normR: latencyToNormRadius(peer, isMobile),
-        angle: baseAngles[idx],
-        sx: 0,
-        sy: 0,
-        size: isMobile ? 34 : 40,
-      }));
     }
 
     startLoop() {
@@ -231,345 +215,282 @@
       const w = this.width;
       const h = this.height;
       const isLight = document.documentElement.dataset.theme === "light";
+      const isMobile = w < 780;
 
       ctx.save();
       ctx.scale(this.dpr, this.dpr);
       ctx.clearRect(0, 0, w, h);
 
-      const isMobile = w < 720;
       const cx = w / 2 + this.panX;
-      const cy = h / 2 + this.panY - (isMobile ? 28 : 8);
-      const baseRadiusX = Math.min(w * (isMobile ? 0.43 : 0.44), 480) * this.zoom;
-      const baseRadiusY = Math.min(h * (isMobile ? 0.36 : 0.41), 340) * this.zoom;
-      const minScale = Math.min(baseRadiusX, baseRadiusY);
+      const cy = h / 2 + this.panY - (isMobile ? 28 : 4);
+      const maxR = Math.min(w * (isMobile ? 0.38 : 0.40), h * (isMobile ? 0.32 : 0.40), 340) * this.zoom;
 
-      // 1. Central atmospheric blue glow
-      const glow = ctx.createRadialGradient(cx, cy, 8, cx, cy, baseRadiusX * 0.56);
+      // 1. Subtle ambient teal core glow
+      const glow = ctx.createRadialGradient(cx, cy, 4, cx, cy, maxR * 0.72);
       if (isLight) {
-        glow.addColorStop(0, "rgba(37, 99, 235, 0.16)");
-        glow.addColorStop(0.4, "rgba(59, 130, 246, 0.06)");
-        glow.addColorStop(1, "rgba(246, 247, 249, 0)");
+        glow.addColorStop(0, "rgba(13, 148, 136, 0.14)");
+        glow.addColorStop(1, "rgba(244, 245, 247, 0)");
       } else {
-        glow.addColorStop(0, "rgba(59, 130, 246, 0.24)");
-        glow.addColorStop(0.38, "rgba(56, 189, 248, 0.09)");
-        glow.addColorStop(1, "rgba(11, 15, 23, 0)");
+        glow.addColorStop(0, "rgba(20, 184, 166, 0.18)");
+        glow.addColorStop(0.5, "rgba(20, 184, 166, 0.04)");
+        glow.addColorStop(1, "rgba(9, 12, 16, 0)");
       }
       ctx.fillStyle = glow;
       ctx.fillRect(0, 0, w, h);
 
-      // 2. Signature concentric elliptical dotted grid (dense vivid blue inner core -> subtle outer rings)
-      const ringCount = 13;
-      for (let ri = 1; ri <= ringCount; ri++) {
-        const frac = ri / ringCount;
-        const rx = baseRadiusX * (0.08 + frac * 0.96);
-        const ry = baseRadiusY * (0.08 + frac * 0.96);
-        const circumference = 2 * Math.PI * Math.sqrt((rx * rx + ry * ry) / 2);
-        const dotCount = Math.max(18, Math.round(circumference / (ri <= 4 ? 13 : 16)));
-        const isInnerAura = ri <= 4;
+      // 2. Subtle rotating radar sweep cone (original telemetry aesthetic)
+      const sweepAngle = (this.t * 0.55) % (Math.PI * 2);
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(sweepAngle);
+      const cone = ctx.createLinearGradient(0, 0, maxR, 0);
+      cone.addColorStop(0, isLight ? "rgba(13, 148, 136, 0.10)" : "rgba(20, 184, 166, 0.13)");
+      cone.addColorStop(1, "rgba(20, 184, 166, 0)");
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, maxR, -0.28, 0.02);
+      ctx.closePath();
+      ctx.fillStyle = cone;
+      ctx.fill();
+      ctx.restore();
 
-        for (let di = 0; di < dotCount; di++) {
-          const theta = (di / dotCount) * Math.PI * 2;
-          const x = cx + Math.cos(theta) * rx;
-          const y = cy + Math.sin(theta) * ry;
+      // 3. Hairline concentric radar rings + 90° crosshairs + outer compass ticks
+      const ringStroke = isLight ? "rgba(15, 23, 42, 0.10)" : "rgba(148, 163, 184, 0.15)";
+      const ringDashStroke = isLight ? "rgba(15, 23, 42, 0.06)" : "rgba(148, 163, 184, 0.09)";
 
-          if (isInnerAura) {
-            const pulse = 0.5 + 0.25 * Math.sin(this.t * 2.1 - ri * 0.7);
-            const alpha = (0.78 - ri * 0.13) * (0.82 + pulse * 0.25);
-            if (isLight) {
-              ctx.fillStyle = ri <= 2
-                ? `rgba(37, 99, 235, ${alpha.toFixed(3)})`
-                : `rgba(59, 130, 246, ${(alpha * 0.85).toFixed(3)})`;
-            } else {
-              ctx.fillStyle = ri <= 2
-                ? `rgba(56, 189, 248, ${alpha.toFixed(3)})`
-                : `rgba(59, 130, 246, ${alpha.toFixed(3)})`;
-            }
-            ctx.beginPath();
-            ctx.arc(x, y, ri <= 2 ? 2.15 : 1.75, 0, Math.PI * 2);
-            ctx.fill();
-          } else {
-            const fade = Math.max(0.14, 0.36 - (ri - 4) * 0.025);
-            ctx.fillStyle = isLight
-              ? `rgba(148, 163, 184, ${(fade * 1.15).toFixed(3)})`
-              : `rgba(148, 163, 184, ${fade.toFixed(3)})`;
-            ctx.beginPath();
-            ctx.arc(x, y, 1.35, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
+      // Crosshairs
+      ctx.save();
+      ctx.strokeStyle = ringDashStroke;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 5]);
+      ctx.beginPath();
+      ctx.moveTo(cx - maxR - 14, cy);
+      ctx.lineTo(cx + maxR + 14, cy);
+      ctx.moveTo(cx, cy - maxR - 14);
+      ctx.lineTo(cx, cy + maxR + 14);
+      ctx.stroke();
+      ctx.restore();
+
+      // Outer compass tick ring (72 subtle degree ticks)
+      ctx.save();
+      for (let i = 0; i < 72; i++) {
+        const a = (i / 72) * Math.PI * 2;
+        const major = i % 6 === 0;
+        const r1 = maxR + (major ? 4 : 6);
+        const r2 = maxR + (major ? 12 : 10);
+        ctx.strokeStyle = major
+          ? (isLight ? "rgba(15, 23, 42, 0.22)" : "rgba(148, 163, 184, 0.30)")
+          : (isLight ? "rgba(15, 23, 42, 0.09)" : "rgba(148, 163, 184, 0.12)");
+        ctx.lineWidth = major ? 1.3 : 1;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+        ctx.lineTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2);
+        ctx.stroke();
       }
+      ctx.restore();
 
-      // 3. Latency scale labels along bottom-center vertical axis
-      ctx.font = '500 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
+      // Rings + 45° diagonal latency labels
+      const labelAngle = -Math.PI / 4; // top-right 45° diagonal (distinct from fnOS bottom vertical labels)
       for (const mark of RING_MARKS) {
-        const y = cy + baseRadiusY * mark.r;
-        ctx.fillStyle = isLight ? "rgba(100, 116, 139, 0.78)" : "rgba(148, 163, 184, 0.58)";
-        ctx.fillText(mark.label, cx, y + 8);
+        const rr = maxR * mark.r;
+        ctx.beginPath();
+        ctx.arc(cx, cy, rr, 0, Math.PI * 2);
+        ctx.strokeStyle = ringStroke;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        const lx = cx + Math.cos(labelAngle) * rr;
+        const ly = cy + Math.sin(labelAngle) * rr;
+        ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+        const tw = ctx.measureText(mark.label).width + 8;
+        ctx.fillStyle = isLight ? "#f4f5f7" : "#090c10";
+        drawRoundedRect(ctx, lx - tw / 2, ly - 8, tw, 16, 4);
+        ctx.fill();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = isLight ? "rgba(71, 85, 105, 0.85)" : "rgba(148, 163, 184, 0.72)";
+        ctx.fillText(mark.label, lx, ly);
       }
 
-      // Compute screen positions of peers + gentle collision separation
-      for (const node of this.nodes) {
-        node.sx = cx + Math.cos(node.angle) * baseRadiusX * node.normR;
-        node.sy = cy + Math.sin(node.angle) * baseRadiusY * node.normR;
+      // Compute peer screen positions + iterative capsule separation
+      for (const n of this.nodes) {
+        n.sx = cx + Math.cos(n.angle) * maxR * n.normR;
+        n.sy = cy + Math.sin(n.angle) * maxR * n.normR;
       }
 
-      const selfClearance = isMobile ? 76 : 92;
-      const peerClearanceX = isMobile ? 84 : 104;
-      const peerClearanceY = isMobile ? 68 : 78;
-      for (let iter = 0; iter < 12; iter++) {
-        for (const node of this.nodes) {
-          const dx = node.sx - cx;
-          const dy = node.sy - cy;
-          const dist = Math.hypot(dx, dy) || 1;
-          if (dist < selfClearance) {
-            const push = (selfClearance - dist) * 0.65;
-            node.sx += (dx / dist) * push;
-            node.sy += (dy / dist) * push;
+      const selfClearX = isMobile ? 74 : 96;
+      const selfClearY = isMobile ? 54 : 62;
+      for (let iter = 0; iter < 16; iter++) {
+        for (const n of this.nodes) {
+          const dx = n.sx - cx;
+          const dy = n.sy - cy;
+          if (Math.abs(dx) < selfClearX && Math.abs(dy) < selfClearY) {
+            const dist = Math.hypot(dx, dy) || 1;
+            n.sx += (dx / dist) * 5;
+            n.sy += (dy / dist) * 5;
           }
         }
         for (let i = 0; i < this.nodes.length; i++) {
           for (let j = i + 1; j < this.nodes.length; j++) {
             const a = this.nodes[i];
             const b = this.nodes[j];
+            const minX = (a.w + b.w) / 2 + 12;
+            const minY = (a.h + b.h) / 2 + 12;
             const dx = b.sx - a.sx;
             const dy = b.sy - a.sy;
-            if (Math.abs(dx) < peerClearanceX && Math.abs(dy) < peerClearanceY) {
+            if (Math.abs(dx) < minX && Math.abs(dy) < minY) {
               const dist = Math.hypot(dx, dy) || 1;
               const nx = dx / dist;
               const ny = dy / dist;
-              const push = 4.5;
-              a.sx -= nx * push;
-              a.sy -= ny * push;
-              b.sx += nx * push;
-              b.sy += ny * push;
+              a.sx -= nx * 4;
+              a.sy -= ny * 4;
+              b.sx += nx * 4;
+              b.sy += ny * 4;
             }
           }
         }
       }
 
-      // 4. Connection links + animated pulse packets
-      for (const node of this.nodes) {
-        const p = node.raw;
-        const color = connColor(p.connectionType);
+      // Clamp capsules cleanly inside viewport edges when not panning.
+      if (this.zoom <= 1.05 && this.panX === 0) {
+        for (const n of this.nodes) {
+          const half = n.w / 2 + 8;
+          n.sx = Math.max(half, Math.min(w - half, n.sx));
+        }
+      }
+
+      // 4. Radial connection lines + moving signal pulses
+      for (const n of this.nodes) {
+        const p = n.raw;
+        const color = connColor(p.connectionType, isLight);
         ctx.save();
         ctx.beginPath();
         ctx.moveTo(cx, cy);
-        ctx.lineTo(node.sx, node.sy);
-        ctx.strokeStyle = p.online ? color : "rgba(100, 116, 139, 0.35)";
-        ctx.globalAlpha = p.online ? (this.hoveredId === node.id ? 0.95 : 0.62) : 0.45;
-        ctx.lineWidth = this.hoveredId === node.id ? 2.2 : p.online ? 1.5 : 1.1;
-
-        if (p.connectionType === "relay") {
-          ctx.setLineDash([5, 5]);
-        } else if (p.connectionType === "peer-relay") {
-          ctx.setLineDash([3, 4]);
-        } else if (!p.online) {
-          ctx.setLineDash([2, 5]);
-        }
+        ctx.lineTo(n.sx, n.sy);
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = p.online ? (this.hoveredId === n.id ? 0.95 : 0.52) : 0.28;
+        ctx.lineWidth = this.hoveredId === n.id ? 2 : 1.25;
+        if (p.connectionType === "relay") ctx.setLineDash([5, 5]);
+        else if (p.connectionType === "peer-relay") ctx.setLineDash([3, 4]);
+        else if (!p.online) ctx.setLineDash([2, 5]);
         ctx.stroke();
 
-        // Subtle animated pulse dot traveling along online links
         if (p.online) {
           ctx.setLineDash([]);
-          const speed = p.connectionType === "direct" ? 0.48 : 0.28;
+          const speed = p.connectionType === "direct" ? 0.45 : 0.26;
           const phase = (this.t * speed + hashAngle(p.id) / 360) % 1;
-          const px = cx + (node.sx - cx) * phase;
-          const py = cy + (node.sy - cy) * phase;
           ctx.fillStyle = color;
           ctx.globalAlpha = Math.sin(phase * Math.PI) * 0.95;
           ctx.beginPath();
-          ctx.arc(px, py, 2.4, 0, Math.PI * 2);
+          ctx.arc(cx + (n.sx - cx) * phase, cy + (n.sy - cy) * phase, 2.2, 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.restore();
       }
 
-      // 5. Center Self (NAS) glowing node
-      const selfSize = Math.max(46, Math.min(58, minScale * 0.22));
-      this.selfBox = { cx, cy, size: selfSize };
+      // 5. Center Self Hub (Teal rounded hexagon emblem)
+      const hexR = isMobile ? 24 : 28;
+      this.selfBox = { cx, cy, size: hexR * 2 };
 
-      const pulseHalo = 1 + 0.08 * Math.sin(this.t * 2.3);
       ctx.save();
-      ctx.beginPath();
-      ctx.arc(cx, cy, selfSize * 0.78 * pulseHalo, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(59, 130, 246, 0.2)";
-      ctx.fill();
-      ctx.restore();
-
-      const grad = ctx.createLinearGradient(cx - selfSize / 2, cy - selfSize / 2, cx + selfSize / 2, cy + selfSize / 2);
-      grad.addColorStop(0, "#2563eb");
-      grad.addColorStop(1, "#0ea5e9");
-      ctx.save();
-      ctx.shadowColor = "rgba(56, 189, 248, 0.65)";
-      ctx.shadowBlur = 24;
-      drawRoundedRect(ctx, cx - selfSize / 2, cy - selfSize / 2, selfSize, selfSize, 15);
+      ctx.shadowColor = isLight ? "rgba(13, 148, 136, 0.35)" : "rgba(20, 184, 166, 0.55)";
+      ctx.shadowBlur = 22;
+      drawHexagon(ctx, cx, cy, hexR);
+      const grad = ctx.createLinearGradient(cx - hexR, cy - hexR, cx + hexR, cy + hexR);
+      grad.addColorStop(0, "#0f766e");
+      grad.addColorStop(1, "#14b8a6");
       ctx.fillStyle = grad;
       ctx.fill();
       ctx.restore();
 
-      ctx.strokeStyle = "rgba(186, 230, 253, 0.55)";
+      drawHexagon(ctx, cx, cy, hexR);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
       ctx.lineWidth = 1.2;
-      drawRoundedRect(ctx, cx - selfSize / 2, cy - selfSize / 2, selfSize, selfSize, 15);
       ctx.stroke();
 
-      // Simple crisp NAS emblem inside center node
-      ctx.save();
-      ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = 2;
-      ctx.lineCap = "round";
-      drawRoundedRect(ctx, cx - 12, cy - 10, 24, 20, 4);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(cx - 5, cy - 5);
-      ctx.lineTo(cx - 5, cy + 5);
-      ctx.moveTo(cx, cy - 5);
-      ctx.lineTo(cx, cy + 5);
-      ctx.moveTo(cx + 5, cy + 2);
-      ctx.lineTo(cx + 5, cy + 5);
-      ctx.stroke();
+      // Hub mini 3-dot icon
       ctx.fillStyle = "#ffffff";
       ctx.beginPath();
-      ctx.arc(cx + 5, cy - 3.5, 1.3, 0, Math.PI * 2);
+      ctx.arc(cx - 6, cy, 2.1, 0, Math.PI * 2);
+      ctx.arc(cx, cy, 2.1, 0, Math.PI * 2);
+      ctx.arc(cx + 6, cy, 2.1, 0, Math.PI * 2);
       ctx.fill();
-      ctx.restore();
 
       const selfName = this.privacy ? "••••••" : (this.data?.self?.hostName || "NAS");
-      ctx.font = '600 12.5px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+      ctx.font = '600 11.5px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
       const selfW = ctx.measureText(selfName).width + 14;
-      const selfLabelY = cy + selfSize / 2 + 6;
-      ctx.fillStyle = isLight ? "rgba(246, 247, 249, 0.88)" : "rgba(11, 15, 23, 0.82)";
-      drawRoundedRect(ctx, cx - selfW / 2, selfLabelY, selfW, 20, 6);
+      const selfY = cy + hexR + 6;
+      ctx.fillStyle = isLight ? "rgba(255,255,255,0.92)" : "rgba(16,21,29,0.92)";
+      ctx.strokeStyle = isLight ? "#e2e8f0" : "rgba(148,163,184,0.2)";
+      drawRoundedRect(ctx, cx - selfW / 2, selfY, selfW, 20, 999);
       ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.stroke();
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillStyle = isLight ? "#0f172a" : "#f1f5f9";
-      ctx.fillText(selfName, cx, selfLabelY + 10.5);
+      ctx.fillText(selfName, cx, selfY + 10.5);
 
-      // 6. Peer Nodes
-      for (const node of this.nodes) {
-        const p = node.raw;
-        const size = node.size;
-        const half = size / 2;
-        const isHover = this.hoveredId === node.id;
-        const color = connColor(p.connectionType);
+      // 6. Peer Pill Capsules
+      for (const n of this.nodes) {
+        const p = n.raw;
+        const color = connColor(p.connectionType, isLight);
+        const isHover = this.hoveredId === n.id;
 
-        ctx.save();
-        if (isHover) {
-          ctx.shadowColor = color;
-          ctx.shadowBlur = isLight ? 14 : 18;
-        } else {
-          ctx.shadowColor = isLight ? "rgba(15, 23, 42, 0.12)" : "rgba(0,0,0,0.45)";
-          ctx.shadowBlur = isLight ? 10 : 12;
-        }
-        drawRoundedRect(ctx, node.sx - half, node.sy - half, size, size, 12);
-        ctx.fillStyle = isLight ? (p.online ? "#ffffff" : "#f1f5f9") : (p.online ? "#141d2e" : "#101622");
-        ctx.fill();
-        ctx.restore();
-
-        ctx.strokeStyle = isHover ? color : p.online ? `${color}${isLight ? "88" : "77"}` : (isLight ? "#cbd5e1" : "rgba(100,116,139,0.28)");
-        ctx.lineWidth = isHover ? 1.8 : 1.2;
-        drawRoundedRect(ctx, node.sx - half, node.sy - half, size, size, 12);
-        ctx.stroke();
-
-        // OS glyph badge letter / icon
-        this.drawPeerGlyph(ctx, p.os, node.sx, node.sy, p.online ? this.glyphColor(p.os, isLight) : "#94a3b8");
-
-        // Status indicator corner dot
-        ctx.beginPath();
-        ctx.arc(node.sx + half - 5, node.sy - half + 5, 3.3, 0, Math.PI * 2);
-        ctx.fillStyle = p.online ? color : (isLight ? "#94a3b8" : "#475569");
-        ctx.fill();
-
-        // Label pill backdrop for crisp legibility over grid dots & links
-        const nameText = this.privacy ? "••••" : p.hostName;
-        const latLabel = !p.online
+        const name = this.privacy ? "••••" : p.hostName;
+        const lat = !p.online
           ? "离线"
           : typeof p.latencyMs === "number"
-          ? `${Math.round(p.latencyMs * 10) / 10} ms`
+          ? `${p.latencyMs < 10 ? p.latencyMs.toFixed(1) : Math.round(p.latencyMs)} ms`
           : p.pingStatus === "pinging"
           ? "测速中"
           : p.pingStatus === "timeout"
           ? "超时"
           : "--";
 
-        ctx.font = '500 11.5px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-        const nameW = ctx.measureText(nameText).width;
-        ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-        const latW = ctx.measureText(latLabel).width;
-        const pillW = Math.max(nameW, latW) + 12;
-        const pillY = node.sy + half + 4;
+        ctx.font = `600 ${isMobile ? 10.5 : 11.5}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
+        const nameW = ctx.measureText(name).width;
+        ctx.font = `600 ${isMobile ? 10 : 10.5}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        const latW = ctx.measureText(lat).width;
+        n.w = Math.min(isMobile ? 148 : 196, Math.max(84, 22 + nameW + 10 + latW + 12));
+        n.h = isMobile ? 28 : 31;
 
-        ctx.fillStyle = isLight ? "rgba(246, 247, 249, 0.88)" : "rgba(11, 15, 23, 0.78)";
-        drawRoundedRect(ctx, node.sx - pillW / 2, pillY - 1, pillW, 33, 6);
+        const x0 = n.sx - n.w / 2;
+        const y0 = n.sy - n.h / 2;
+
+        ctx.save();
+        ctx.shadowColor = isHover ? color : isLight ? "rgba(15, 23, 42, 0.08)" : "rgba(0, 0, 0, 0.4)";
+        ctx.shadowBlur = isHover ? 16 : 10;
+        drawRoundedRect(ctx, x0, y0, n.w, n.h, 999);
+        ctx.fillStyle = isLight ? (p.online ? "#ffffff" : "#f1f5f9") : (p.online ? "#10151d" : "#0c1017");
+        ctx.fill();
+        ctx.restore();
+
+        drawRoundedRect(ctx, x0, y0, n.w, n.h, 999);
+        ctx.strokeStyle = isHover ? color : p.online ? `${color}${isLight ? "77" : "66"}` : (isLight ? "#cbd5e1" : "rgba(100,116,139,0.28)");
+        ctx.lineWidth = isHover ? 1.6 : 1.1;
+        ctx.stroke();
+
+        // Status dot
+        ctx.beginPath();
+        ctx.arc(x0 + 12, n.sy, 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = color;
         ctx.fill();
 
-        // Hostname label
-        ctx.font = '500 11.5px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-        ctx.textAlign = "center";
-        ctx.textBaseline = "top";
-        ctx.fillStyle = p.online ? (isLight ? "#0f172a" : "#e2e8f0") : "#64748b";
-        ctx.fillText(nameText, node.sx, pillY + 2);
+        // Machine name
+        ctx.font = `600 ${isMobile ? 10.5 : 11.5}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = p.online ? (isLight ? "#0f172a" : "#f1f5f9") : "#64748b";
+        ctx.fillText(name, x0 + 21, n.sy + 0.5);
 
-        // Live Latency label
-        ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+        // Latency
+        ctx.font = `600 ${isMobile ? 10 : 10.5}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        ctx.textAlign = "right";
         ctx.fillStyle = p.online ? color : "#64748b";
-        ctx.fillText(latLabel, node.sx, pillY + 17);
+        ctx.fillText(lat, x0 + n.w - 11, n.sy + 0.5);
       }
 
-      ctx.restore();
-    }
-
-    glyphColor(os, isLight) {
-      const s = (os || "").toLowerCase();
-      if (s.includes("win")) return isLight ? "#0284c7" : "#38bdf8";
-      if (s.includes("android")) return isLight ? "#059669" : "#34d399";
-      if (s.includes("linux")) return isLight ? "#d97706" : "#fbbf24";
-      return isLight ? "#334155" : "#e2e8f0";
-    }
-
-    drawPeerGlyph(ctx, os, x, y, color) {
-      const s = (os || "").toLowerCase();
-      ctx.save();
-      ctx.strokeStyle = color;
-      ctx.fillStyle = color;
-      ctx.lineWidth = 1.6;
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-
-      if (s.includes("win")) {
-        ctx.fillRect(x - 7, y - 7, 6, 6);
-        ctx.fillRect(x + 1, y - 7, 6, 6);
-        ctx.fillRect(x - 7, y + 1, 6, 6);
-        ctx.fillRect(x + 1, y + 1, 6, 6);
-      } else if (s.includes("mac")) {
-        drawRoundedRect(ctx, x - 8, y - 6, 16, 10, 2);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(x - 10, y + 7);
-        ctx.lineTo(x + 10, y + 7);
-        ctx.stroke();
-      } else if (s.includes("ios") || s.includes("android")) {
-        drawRoundedRect(ctx, x - 5, y - 8, 10, 16, 2.5);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(x - 2, y + 5.5);
-        ctx.lineTo(x + 2, y + 5.5);
-        ctx.stroke();
-      } else if (s.includes("tv")) {
-        drawRoundedRect(ctx, x - 8, y - 6, 16, 10, 2);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(x - 4, y + 7);
-        ctx.lineTo(x + 4, y + 7);
-        ctx.stroke();
-      } else {
-        drawRoundedRect(ctx, x - 8, y - 7, 16, 6, 1.5);
-        ctx.stroke();
-        drawRoundedRect(ctx, x - 8, y + 1, 16, 6, 1.5);
-        ctx.stroke();
-      }
       ctx.restore();
     }
 
@@ -580,16 +501,14 @@
 
       for (let i = this.nodes.length - 1; i >= 0; i--) {
         const n = this.nodes[i];
-        const half = n.size / 2 + 6;
-        if (Math.abs(x - n.sx) <= half && Math.abs(y - n.sy) <= half) {
+        if (Math.abs(x - n.sx) <= n.w / 2 + 4 && Math.abs(y - n.sy) <= n.h / 2 + 4) {
           return n;
         }
       }
 
       if (this.selfBox && this.data?.self) {
         const { cx, cy, size } = this.selfBox;
-        const half = size / 2 + 4;
-        if (Math.abs(x - cx) <= half && Math.abs(y - cy) <= half) {
+        if (Math.abs(x - cx) <= size / 2 + 4 && Math.abs(y - cy) <= size / 2 + 4) {
           return { id: "__self__", raw: this.data.self, isSelf: true };
         }
       }

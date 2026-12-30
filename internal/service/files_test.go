@@ -87,7 +87,7 @@ func TestSendFileBoundsAndCleanup(t *testing.T) {
 			{ID: "peer-off", HostName: "old-phone", Online: false},
 		},
 	}
-	svc := NewFileService(fc, 16, "")
+	svc := NewFileService(fc, 16, "", nil)
 
 	// Reject unknown or offline peer
 	if _, _, err := svc.SendFile(context.Background(), "peer-off", "a.txt", strings.NewReader("hi")); !errors.Is(err, ErrInvalidTarget) {
@@ -121,7 +121,7 @@ func TestDownloadAndOptionalSaveDir(t *testing.T) {
 	}
 
 	// Default disabled saveDir
-	disabledSvc := NewFileService(fc, 1024, "")
+	disabledSvc := NewFileService(fc, 1024, "", nil)
 	inbox, err := disabledSvc.Inbox(context.Background())
 	if err != nil || inbox.SaveEnabled {
 		t.Fatalf("expected SaveEnabled=false, got %+v err=%v", inbox, err)
@@ -147,7 +147,7 @@ func TestDownloadAndOptionalSaveDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmpDir, "dup.txt"), []byte("old"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	saveSvc := NewFileService(fc, 1024, tmpDir)
+	saveSvc := NewFileService(fc, 1024, tmpDir, nil)
 	savedAs, err := saveSvc.SaveWaitingFile(context.Background(), "dup.txt")
 	if err != nil {
 		t.Fatalf("save failed: %v", err)

@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0b0f17" id="meta-theme-color" />
+  <meta name="theme-color" content="#090c10" id="meta-theme-color" />
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
-  <title>Tailscale 仪表盘</title>
+  <title>TailMesh</title>
   <script>
     (function () {
       try {
@@ -15,7 +15,7 @@
         var resolved = isDark ? "dark" : "light";
         document.documentElement.dataset.theme = resolved;
         var meta = document.getElementById("meta-theme-color");
-        if (meta) meta.setAttribute("content", isDark ? "#0b0f17" : "#f6f7f9");
+        if (meta) meta.setAttribute("content", isDark ? "#090c10" : "#f4f5f7");
       } catch (e) {
         document.documentElement.dataset.theme = "dark";
       }
@@ -25,342 +25,485 @@
 </head>
 <body>
   <div id="app" class="app-shell">
-    <!-- Floating Navigation Dock (left rail on desktop, bottom bar on mobile) -->
-    <nav class="nav-dock" aria-label="主导航">
-      <button type="button" class="nav-btn is-active" data-view="overview" aria-label="首屏概览" title="首屏">
+    <!-- Top Glass Header Bar -->
+    <header class="topbar" aria-label="主导航与全局控制">
+      <div class="topbar-brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none">
+            <rect width="24" height="24" rx="7" fill="url(#tm-logo-grad)"/>
+            <defs>
+              <linearGradient id="tm-logo-grad" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#0f766e"/>
+                <stop offset="1" stop-color="#14b8a6"/>
+              </linearGradient>
+            </defs>
+            <circle cx="7.5" cy="7.5" r="1.7" fill="rgba(255,255,255,0.4)"/>
+            <circle cx="12" cy="7.5" r="1.7" fill="rgba(255,255,255,0.4)"/>
+            <circle cx="16.5" cy="7.5" r="1.7" fill="rgba(255,255,255,0.4)"/>
+            <circle cx="7.5" cy="12" r="1.7" fill="#fff"/>
+            <circle cx="12" cy="12" r="1.7" fill="#fff"/>
+            <circle cx="16.5" cy="12" r="1.7" fill="#fff"/>
+            <circle cx="7.5" cy="16.5" r="1.7" fill="rgba(255,255,255,0.4)"/>
+            <circle cx="12" cy="16.5" r="1.7" fill="#fff"/>
+            <circle cx="16.5" cy="16.5" r="1.7" fill="rgba(255,255,255,0.4)"/>
+          </svg>
+        </span>
+        <span class="brand-name">TailMesh</span>
+        <span class="mode-badge" id="mode-badge" title="数据源模式">
+          <span class="status-dot" id="live-dot"></span>
+          <span id="live-text">Local</span>
+        </span>
+      </div>
+
+      <div class="topbar-utils">
+        <div class="util-pill theme-switcher" role="group" aria-label="主题切换">
+          <button type="button" class="theme-btn" data-theme-pref="system" aria-label="跟随系统" title="跟随系统">
+            <span data-icon="theme-system"></span>
+          </button>
+          <button type="button" class="theme-btn" data-theme-pref="light" aria-label="明亮模式" title="明亮模式">
+            <span data-icon="theme-light"></span>
+          </button>
+          <button type="button" class="theme-btn" data-theme-pref="dark" aria-label="暗色模式" title="暗色模式">
+            <span data-icon="theme-dark"></span>
+          </button>
+        </div>
+        <button type="button" id="btn-privacy" class="util-pill util-icon-btn" aria-label="隐私打码" aria-pressed="false" title="隐私打码">
+          <span data-icon="eye"></span>
+        </button>
+        <button type="button" id="btn-refresh" class="util-pill util-icon-btn" aria-label="立即刷新" title="立即刷新">
+          <span data-icon="refresh"></span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Nav Pill Dock (centered over topbar on desktop, fixed bottom bar on mobile; outside .topbar to avoid backdrop-filter containing block) -->
+    <nav class="nav-pills" id="nav-dock" aria-label="视图切换">
+      <button type="button" class="nav-btn is-active" data-view="overview" aria-label="概览">
         <span class="nav-icon" data-icon="gauge"></span>
-        <span class="nav-label">首屏</span>
+        <span class="nav-label">概览</span>
       </button>
-      <button type="button" class="nav-btn" data-view="devices" aria-label="设备列表" title="设备">
+      <button type="button" class="nav-btn" data-view="devices" aria-label="设备">
         <span class="nav-icon" data-icon="devices"></span>
         <span class="nav-label">设备</span>
       </button>
-      <button type="button" class="nav-btn" data-view="topology" aria-label="网络拓扑" title="拓扑">
+      <button type="button" class="nav-btn" data-view="topology" aria-label="拓扑">
         <span class="nav-icon" data-icon="topology"></span>
         <span class="nav-label">拓扑</span>
       </button>
-      <button type="button" class="nav-btn" data-view="files" aria-label="Taildrop 文件" title="文件">
+      <button type="button" class="nav-btn" data-view="files" aria-label="文件">
         <span class="nav-icon" data-icon="files"></span>
         <span class="nav-badge-dot" id="files-nav-dot" hidden></span>
         <span class="nav-label">文件</span>
       </button>
-      <button type="button" class="nav-btn" data-view="settings" aria-label="偏好设置" title="设置">
+      <button type="button" class="nav-btn" data-view="logs" aria-label="日志">
+        <span class="nav-icon" data-icon="logs"></span>
+        <span class="nav-label">日志</span>
+      </button>
+      <button type="button" class="nav-btn" data-view="settings" aria-label="设置">
         <span class="nav-icon" data-icon="settings"></span>
         <span class="nav-label">设置</span>
       </button>
     </nav>
 
-    <!-- Top-Right Utility Bar -->
-    <header class="utility-bar" aria-label="全局控制">
-      <div class="util-pill theme-switcher" role="group" aria-label="主题切换">
-        <button type="button" class="theme-btn" data-theme-pref="system" aria-label="跟随系统" title="跟随系统">
-          <span data-icon="theme-system"></span>
-        </button>
-        <button type="button" class="theme-btn" data-theme-pref="light" aria-label="明亮模式" title="明亮模式">
-          <span data-icon="theme-light"></span>
-        </button>
-        <button type="button" class="theme-btn" data-theme-pref="dark" aria-label="暗色模式" title="暗色模式">
-          <span data-icon="theme-dark"></span>
-        </button>
-      </div>
-      <button type="button" id="btn-privacy" class="util-pill util-icon-btn" aria-label="隐私打码" aria-pressed="false" title="隐私打码">
-        <span data-icon="eye"></span>
-      </button>
-      <div class="util-pill status-pill" id="live-pill" title="只读模式 · 每 2 秒自动更新">
-        <span class="status-dot" id="live-dot"></span>
-        <span id="live-text">只读</span>
-      </div>
-      <button type="button" id="btn-refresh" class="util-pill util-icon-btn" aria-label="手动刷新" title="立即刷新">
-        <span data-icon="refresh"></span>
-      </button>
-    </header>
+    <!-- Main Scrollable Content Stage -->
+    <main class="main-stage">
+      <!-- Screen 1: Dual-Zone Bento Overview -->
+      <section id="view-overview" class="view is-active" aria-label="概览">
+        <div class="bento-wrap">
+          <div class="health-banner" id="health-banner" hidden>
+            <span class="health-banner-dot"></span>
+            <span id="health-banner-text"></span>
+          </div>
 
-    <!-- Screen 1: Overview -->
-    <section id="view-overview" class="view is-active" aria-label="首屏概览">
-      <div class="overview-canvas">
-        <div class="overview-top">
-          <div class="hero-block">
-            <div class="hero-status-row">
-              <span class="online-dot" id="hero-status-dot"></span>
-              <span class="hero-host privacy-target" id="hero-host">--</span>
-              <button type="button" class="hero-count-btn" id="hero-online-btn" title="查看全部设备">
-                <span id="hero-online-count">0/0</span> 在线
-                <span class="chevron-icon" data-icon="chevron-right"></span>
-              </button>
-            </div>
-            <div class="hero-ip-row">
-              <button type="button" class="hero-ip-btn" id="hero-ip-copy" title="点击复制本机 Tailscale IP">
+          <div class="bento-top-grid">
+            <!-- Left Hero Card -->
+            <div class="surface-card hero-card">
+              <div class="hero-status-row">
+                <span class="online-dot" id="hero-status-dot"></span>
+                <span class="hero-host privacy-target" id="hero-host">--</span>
+                <button type="button" class="hero-count-btn" id="hero-online-btn" title="查看全部设备">
+                  <span id="hero-online-count" class="tabular">0/0</span> 在线
+                  <span class="chevron-icon" data-icon="chevron-right"></span>
+                </button>
+              </div>
+
+              <div class="hero-ip-row">
                 <span class="hero-ip tabular privacy-target" id="hero-ip">0.0.0.0</span>
-                <span class="hero-copy-icon" data-icon="copy"></span>
-              </button>
+              </div>
+
+              <div class="hero-copy-bar">
+                <button type="button" class="hero-action-pill" id="hero-ip-copy" title="复制本机 Tailscale IP">
+                  <span class="copy-chip-icon" data-icon="copy"></span>
+                  <span>复制 IP</span>
+                </button>
+                <button type="button" class="hero-action-pill" id="hero-dns" title="复制本机 MagicDNS">
+                  <span class="copy-chip-icon" data-icon="copy"></span>
+                  <span class="privacy-target" id="hero-dns-text">MagicDNS</span>
+                </button>
+              </div>
+
+              <div class="hero-features-row" id="hero-features"></div>
+
+              <div class="hero-stats-strip" aria-label="节点分布">
+                <div class="stat-box">
+                  <span class="stat-label"><span class="stat-dot dot-direct"></span>直连</span>
+                  <span class="stat-num tabular" id="stat-direct">0</span>
+                </div>
+                <div class="stat-box">
+                  <span class="stat-label"><span class="stat-dot dot-relay"></span>中继</span>
+                  <span class="stat-num tabular" id="stat-relay">0</span>
+                </div>
+                <div class="stat-box">
+                  <span class="stat-label"><span class="stat-dot dot-offline"></span>离线</span>
+                  <span class="stat-num tabular" id="stat-offline">0</span>
+                </div>
+              </div>
             </div>
-            <div class="hero-meta-row">
-              <span class="meta-prefix">已启用：</span>
-              <span class="feature-icons" id="hero-features"></span>
-              <button type="button" class="hero-dns-btn privacy-target" id="hero-dns" title="点击复制 MagicDNS 域名"></button>
+
+            <!-- Right Telemetry Sparkline Card -->
+            <div class="surface-card telemetry-card">
+              <div class="telemetry-head">
+                <div>
+                  <div class="card-eyebrow">实时吞吐 · 近 60 秒</div>
+                  <div class="telemetry-rates">
+                    <div class="rate-item">
+                      <span class="traffic-arrow arrow-down" data-icon="arrow-down"></span>
+                      <span class="traffic-value color-down tabular" id="rate-down-val">0</span>
+                      <span class="traffic-unit" id="rate-down-unit">B/s</span>
+                    </div>
+                    <div class="rate-item">
+                      <span class="traffic-arrow arrow-up" data-icon="arrow-up"></span>
+                      <span class="traffic-value color-up tabular" id="rate-up-val">0</span>
+                      <span class="traffic-unit" id="rate-up-unit">B/s</span>
+                    </div>
+                  </div>
+                </div>
+                <span class="telemetry-badge" id="telemetry-mode-note">2s 采样</span>
+              </div>
+
+              <div class="sparkline-box" id="sparkline-box">
+                <svg id="traffic-sparkline" viewBox="0 0 420 118" preserveAspectRatio="none" aria-label="实时上下行流量折线图">
+                  <defs>
+                    <linearGradient id="rx-grad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="#14b8a6" stop-opacity="0.28"/>
+                      <stop offset="100%" stop-color="#14b8a6" stop-opacity="0"/>
+                    </linearGradient>
+                    <linearGradient id="tx-grad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="#34d399" stop-opacity="0.18"/>
+                      <stop offset="100%" stop-color="#34d399" stop-opacity="0"/>
+                    </linearGradient>
+                  </defs>
+                  <line x1="0" y1="29" x2="420" y2="29" class="spark-grid" />
+                  <line x1="0" y1="60" x2="420" y2="60" class="spark-grid" />
+                  <line x1="0" y1="91" x2="420" y2="91" class="spark-grid" />
+                  <path id="rx-area" fill="url(#rx-grad)" />
+                  <path id="tx-area" fill="url(#tx-grad)" />
+                  <path id="rx-line" class="spark-line-rx" fill="none" />
+                  <path id="tx-line" class="spark-line-tx" fill="none" />
+                </svg>
+                <div class="cloud-notice-overlay" id="sparkline-cloud-note" hidden>
+                  云端 API 模式不提供本机实时速率采集
+                </div>
+              </div>
+
+              <div class="telemetry-stun-bar" id="overview-stun-strip">
+                <span class="stun-strip-label">ACL STUN</span>
+                <div class="stun-strip-items" id="overview-stun-items">
+                  <span class="stun-strip-empty">未配置自定义节点</span>
+                </div>
+              </div>
             </div>
           </div>
 
-          <div class="traffic-stack" aria-label="实时流量速率">
-            <div class="traffic-line">
-              <span class="traffic-arrow arrow-down" data-icon="arrow-down"></span>
-              <span class="traffic-value color-down tabular" id="rate-down-val">0</span>
-              <span class="traffic-unit" id="rate-down-unit">B/s</span>
-            </div>
-            <div class="traffic-line">
-              <span class="traffic-arrow arrow-up" data-icon="arrow-up"></span>
-              <span class="traffic-value color-up tabular" id="rate-up-val">0</span>
-              <span class="traffic-unit" id="rate-up-unit">B/s</span>
-            </div>
+          <div class="bento-section-head">
+            <h2 class="section-title">节点概览</h2>
+            <button type="button" class="link-btn" id="btn-see-all-devices">
+              查看全部 <span class="chevron-icon" data-icon="chevron-right"></span>
+            </button>
           </div>
+          <div class="overview-cards" id="overview-cards" role="list" aria-label="节点快速概览"></div>
         </div>
+      </section>
 
-        <div class="overview-spacer" aria-hidden="true"></div>
+      <!-- Screen 2: Devices -->
+      <section id="view-devices" class="view" aria-label="设备">
+        <div class="page-wrap">
+          <div class="page-header">
+            <h1 class="page-title">设备</h1>
+            <button type="button" id="btn-ping-all" class="action-pill-btn">
+              <span class="ping-btn-icon" data-icon="radar"></span>
+              <span id="ping-all-label">全部测速</span>
+            </button>
+          </div>
 
-        <div class="overview-bottom">
-          <div class="overview-cards" id="overview-cards" role="list" aria-label="设备快速概览"></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Screen 2: Devices -->
-    <section id="view-devices" class="view" aria-label="设备列表">
-      <div class="page-title-wrap">
-        <h1 class="page-title">设备</h1>
-      </div>
-
-      <div class="devices-container">
-        <div class="devices-toolbar">
           <div class="search-box">
             <span class="search-icon" data-icon="search"></span>
             <input
               type="search"
               id="device-search"
               class="search-input"
-              placeholder="搜索名称、IP 或系统"
+              placeholder="搜索 Machine Name、IP、系统或 DERP 区域"
               autocomplete="off"
               spellcheck="false"
             />
           </div>
-          <button type="button" id="btn-ping-all" class="ping-all-btn">
-            <span class="ping-btn-icon" data-icon="radar"></span>
-            <span id="ping-all-label">全部测速</span>
-          </button>
+
+          <div class="device-list-card" id="device-list" role="list"></div>
+
+          <!-- Custom ACL STUN / DERP Card -->
+          <div class="surface-card stun-card" id="devices-stun-card">
+            <div class="card-head-row">
+              <div class="head-left">
+                <h2 class="section-title">ACL 自定义 STUN / DERP</h2>
+                <span class="count-chip tabular" id="devices-stun-count">0</span>
+              </div>
+              <button type="button" class="action-pill-btn action-sm js-stun-probe" title="探测自定义 STUN 延迟">
+                <span class="ping-btn-icon" data-icon="radar"></span>
+                <span>测 STUN</span>
+              </button>
+            </div>
+            <div class="list-surface" id="devices-stun-list" role="list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Screen 3: Precision Radar Topology -->
+      <section id="view-topology" class="view view-full" aria-label="拓扑">
+        <div class="topology-stage" id="topology-stage">
+          <canvas id="topology-canvas" aria-label="Tailscale 雷达延迟拓扑图"></canvas>
+          <div id="topology-tooltip" class="topo-tooltip" aria-hidden="true"></div>
         </div>
 
-        <div class="device-list-card" id="device-list" role="list"></div>
-
-        <!-- Custom ACL STUN / DERP Card (shared view with Settings) -->
-        <div class="files-card stun-card" id="devices-stun-card">
-          <div class="files-card-head">
-            <div class="inbox-head-left">
-              <h2 class="files-section-title">ACL 自定义 STUN / DERP</h2>
-              <span class="inbox-count tabular" id="devices-stun-count">0</span>
-            </div>
-            <button type="button" class="ping-all-btn inbox-refresh-btn js-stun-probe" title="探测自定义 STUN 延迟">
-              <span class="ping-btn-icon" data-icon="radar"></span>
-              <span>测 STUN</span>
+        <div class="topo-topbar-overlay">
+          <span class="topo-title-chip">精密延迟雷达</span>
+          <div class="topo-controls" aria-label="拓扑控制">
+            <button type="button" id="btn-topo-ping" class="topo-ctrl-btn topo-ctrl-ping" title="重新测速">
+              <span data-icon="radar"></span>
+              <span>测速</span>
+            </button>
+            <span class="topo-divider"></span>
+            <button type="button" id="btn-topo-zoom-out" class="topo-ctrl-btn" aria-label="缩小" title="缩小">
+              <span data-icon="minus"></span>
+            </button>
+            <button type="button" id="btn-topo-zoom-in" class="topo-ctrl-btn" aria-label="放大" title="放大">
+              <span data-icon="plus"></span>
+            </button>
+            <button type="button" id="btn-topo-reset" class="topo-ctrl-btn" aria-label="重置视图" title="居中重置">
+              <span data-icon="target"></span>
             </button>
           </div>
-          <div class="inbox-list" id="devices-stun-list" role="list"></div>
         </div>
-      </div>
-    </section>
 
-    <!-- Screen 3: Topology -->
-    <section id="view-topology" class="view" aria-label="网络拓扑">
-      <div class="page-title-wrap">
-        <h1 class="page-title">拓扑</h1>
-      </div>
+        <div class="topo-legend" aria-label="图例">
+          <span class="legend-item"><span class="legend-line line-direct"></span>直连</span>
+          <span class="legend-item"><span class="legend-line line-relay"></span>经中继</span>
+          <span class="legend-item"><span class="legend-line line-peer-relay"></span>对等中继</span>
+          <span class="legend-item"><span class="legend-line line-offline"></span>离线</span>
+          <span class="legend-hint">径向距离按延迟对数刻度映射</span>
+        </div>
+      </section>
 
-      <div class="topology-stage" id="topology-stage">
-        <canvas id="topology-canvas" aria-label="Tailscale 延迟拓扑点阵图"></canvas>
-        <div id="topology-tooltip" class="topo-tooltip" aria-hidden="true"></div>
-      </div>
-
-      <div class="topo-legend" aria-label="图例">
-        <span class="legend-item"><span class="legend-line line-direct"></span>直连</span>
-        <span class="legend-item"><span class="legend-line line-relay"></span>经中继</span>
-        <span class="legend-item"><span class="legend-line line-peer-relay"></span>对等中继</span>
-        <span class="legend-item"><span class="legend-line line-offline"></span>离线</span>
-        <span class="legend-hint">越靠近中心，延迟越低</span>
-      </div>
-
-      <div class="topo-controls" aria-label="拓扑控制">
-        <button type="button" id="btn-topo-ping" class="topo-ctrl-btn topo-ctrl-ping" title="重新测速">
-          <span data-icon="radar"></span>
-          <span>测速</span>
-        </button>
-        <span class="topo-divider"></span>
-        <button type="button" id="btn-topo-zoom-out" class="topo-ctrl-btn" aria-label="缩小" title="缩小">
-          <span data-icon="minus"></span>
-        </button>
-        <button type="button" id="btn-topo-zoom-in" class="topo-ctrl-btn" aria-label="放大" title="放大">
-          <span data-icon="plus"></span>
-        </button>
-        <button type="button" id="btn-topo-reset" class="topo-ctrl-btn" aria-label="重置视图" title="居中重置">
-          <span data-icon="target"></span>
-        </button>
-      </div>
-    </section>
-
-    <!-- Screen 4: Taildrop Files -->
-    <section id="view-files" class="view" aria-label="Taildrop 文件互传">
-      <div class="page-title-wrap">
-        <h1 class="page-title">文件</h1>
-      </div>
-
-      <div class="files-container">
-        <!-- Send Card -->
-        <div class="files-card">
-          <div class="files-card-head">
-            <div>
-              <h2 class="files-section-title">发送到设备</h2>
-              <p class="files-section-sub">仅限当前 tailnet 内在线设备 · 发送后自动清理临时文件</p>
-            </div>
+      <!-- Screen 4: Taildrop Files -->
+      <section id="view-files" class="view" aria-label="文件">
+        <div class="page-wrap">
+          <div class="page-header">
+            <h1 class="page-title">文件</h1>
             <span class="limit-chip" id="files-limit-chip">上限 2 GB</span>
           </div>
 
-          <input type="file" id="file-input" class="sr-only" />
-          <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="拖拽或点击选择文件">
-            <span class="drop-icon" data-icon="upload"></span>
-            <div class="drop-copy" id="drop-empty">
-              <div class="drop-title">拖拽文件到这里，或点击选择</div>
-              <div class="drop-hint">走本机 Taildrop 直传，不长期落盘</div>
+          <div class="cloud-cap-banner" id="files-cloud-banner" hidden>
+            当前为 <strong>Cloud API 模式</strong>，Taildrop 文件收发需要本机挂载 <code>tailscaled.sock</code> 后才能启用。
+          </div>
+
+          <div class="surface-card" id="files-send-card">
+            <div class="card-head-row">
+              <div>
+                <h2 class="section-title">发送到设备</h2>
+                <p class="section-sub">仅限当前 tailnet 内在线设备 · 发送后自动清理临时文件</p>
+              </div>
             </div>
-            <div class="drop-selected" id="drop-selected" hidden>
-              <span class="drop-file-name" id="selected-file-name">--</span>
-              <span class="drop-file-size tabular" id="selected-file-size">0 B</span>
-              <button type="button" id="btn-clear-file" class="icon-close-btn" aria-label="移除所选文件" title="移除">
-                <span data-icon="close"></span>
+
+            <input type="file" id="file-input" class="sr-only" />
+            <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="拖拽或点击选择文件">
+              <span class="drop-icon" data-icon="upload"></span>
+              <div class="drop-copy" id="drop-empty">
+                <div class="drop-title">拖拽文件到这里，或点击选择</div>
+                <div class="drop-hint">走本机 Taildrop 直传，不长期落盘</div>
+              </div>
+              <div class="drop-selected" id="drop-selected" hidden>
+                <span class="drop-file-name" id="selected-file-name">--</span>
+                <span class="drop-file-size tabular" id="selected-file-size">0 B</span>
+                <button type="button" id="btn-clear-file" class="icon-close-btn" aria-label="移除所选文件" title="移除">
+                  <span data-icon="close"></span>
+                </button>
+              </div>
+            </div>
+
+            <div class="target-section">
+              <div class="target-label">选择目标设备</div>
+              <div class="target-grid" id="file-targets" role="radiogroup" aria-label="目标设备"></div>
+            </div>
+
+            <div class="send-footer">
+              <div class="progress-wrap" id="send-progress-wrap" hidden>
+                <div class="progress-meta">
+                  <span id="send-progress-text">准备中...</span>
+                  <span class="tabular" id="send-progress-pct">0%</span>
+                </div>
+                <div class="progress-track">
+                  <div class="progress-bar" id="send-progress-bar"></div>
+                </div>
+              </div>
+              <div class="send-status-msg" id="send-status-msg" hidden></div>
+              <button type="button" id="btn-send-file" class="send-primary-btn" disabled>
+                <span data-icon="send"></span>
+                <span id="btn-send-label">发送文件</span>
               </button>
             </div>
           </div>
 
-          <div class="target-section">
-            <div class="target-label">选择目标设备</div>
-            <div class="target-grid" id="file-targets" role="radiogroup" aria-label="目标设备"></div>
-          </div>
-
-          <div class="send-footer">
-            <div class="progress-wrap" id="send-progress-wrap" hidden>
-              <div class="progress-meta">
-                <span id="send-progress-text">准备中...</span>
-                <span class="tabular" id="send-progress-pct">0%</span>
+          <div class="surface-card" id="files-inbox-card">
+            <div class="card-head-row">
+              <div class="head-left">
+                <h2 class="section-title">收件箱</h2>
+                <span class="count-chip tabular" id="inbox-count">0</span>
               </div>
-              <div class="progress-track">
-                <div class="progress-bar" id="send-progress-bar"></div>
-              </div>
+              <button type="button" id="btn-refresh-inbox" class="action-pill-btn action-sm" title="刷新收件箱">
+                <span class="ping-btn-icon" data-icon="refresh"></span>
+                <span>刷新</span>
+              </button>
             </div>
-            <div class="send-status-msg" id="send-status-msg" hidden></div>
-            <button type="button" id="btn-send-file" class="send-primary-btn" disabled>
-              <span data-icon="send"></span>
-              <span id="btn-send-label">发送文件</span>
-            </button>
+            <div class="list-surface" id="inbox-list" role="list"></div>
           </div>
         </div>
+      </section>
 
-        <!-- Inbox Card -->
-        <div class="files-card">
-          <div class="files-card-head">
-            <div class="inbox-head-left">
-              <h2 class="files-section-title">收件箱</h2>
-              <span class="inbox-count tabular" id="inbox-count">0</span>
+      <!-- Screen 5: Read-Only Event Logs -->
+      <section id="view-logs" class="view" aria-label="日志">
+        <div class="page-wrap">
+          <div class="page-header">
+            <div>
+              <h1 class="page-title">日志</h1>
+              <p class="section-sub">内存最近 200 条网络与健康事件，零落盘、不挂载 docker.sock</p>
             </div>
-            <button type="button" id="btn-refresh-inbox" class="ping-all-btn inbox-refresh-btn" title="刷新收件箱">
+            <button type="button" id="btn-refresh-logs" class="action-pill-btn action-sm">
               <span class="ping-btn-icon" data-icon="refresh"></span>
               <span>刷新</span>
             </button>
           </div>
-          <div class="inbox-list" id="inbox-list" role="list"></div>
+
+          <div class="logs-toolbar">
+            <div class="search-box">
+              <span class="search-icon" data-icon="search"></span>
+              <input
+                type="search"
+                id="logs-search"
+                class="search-input"
+                placeholder="筛选日志内容..."
+                autocomplete="off"
+                spellcheck="false"
+              />
+            </div>
+            <div class="filter-row" id="logs-filters" role="tablist" aria-label="事件类型">
+              <button type="button" class="filter-chip is-active" data-log-cat="all">全部</button>
+              <button type="button" class="filter-chip" data-log-cat="network">网络</button>
+              <button type="button" class="filter-chip" data-log-cat="health">健康</button>
+              <button type="button" class="filter-chip" data-log-cat="ping">测速</button>
+              <button type="button" class="filter-chip" data-log-cat="stun">STUN</button>
+              <button type="button" class="filter-chip" data-log-cat="file">文件</button>
+              <button type="button" class="filter-chip" data-log-cat="system">系统</button>
+            </div>
+          </div>
+
+          <div class="surface-card logs-card">
+            <div class="logs-list" id="logs-list" role="log"></div>
+          </div>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <!-- Screen 5: Settings (Client Preferences + ACL Custom STUN) -->
-    <section id="view-settings" class="view" aria-label="偏好设置">
-      <div class="page-title-wrap">
-        <h1 class="page-title">设置</h1>
-      </div>
-
-      <div class="files-container">
-        <!-- Ping Strategy Card -->
-        <div class="files-card">
-          <div class="files-card-head">
-            <div>
-              <h2 class="files-section-title">测速策略</h2>
-              <p class="files-section-sub">仅保存在当前浏览器，不会修改任何 tailnet 配置</p>
-            </div>
-            <span class="limit-chip" id="ping-strategy-summary">每 60 秒自动</span>
+      <!-- Screen 6: Settings -->
+      <section id="view-settings" class="view" aria-label="设置">
+        <div class="page-wrap">
+          <div class="page-header">
+            <h1 class="page-title">设置</h1>
           </div>
 
-          <div class="settings-row">
-            <span class="settings-label">测速模式</span>
-            <div class="segmented" role="tablist" aria-label="测速模式">
-              <button type="button" class="seg-btn is-active" data-ping-mode="auto">自动定时测速</button>
-              <button type="button" class="seg-btn" data-ping-mode="manual">仅手动测速</button>
+          <div class="surface-card">
+            <div class="card-head-row">
+              <div>
+                <h2 class="section-title">测速策略</h2>
+                <p class="section-sub">仅保存在当前浏览器，不会修改任何 tailnet 配置</p>
+              </div>
+              <span class="limit-chip" id="ping-strategy-summary">每 60 秒自动</span>
             </div>
-          </div>
 
-          <div id="ping-interval-section" class="settings-interval-block">
             <div class="settings-row">
-              <label class="settings-label" for="ping-interval-value">测速间隔</label>
-              <div class="interval-control">
-                <span class="interval-prefix">每</span>
-                <input type="number" id="ping-interval-value" class="interval-input tabular" min="1" max="999" value="60" />
-                <select id="ping-interval-unit" class="interval-select" aria-label="时间单位">
-                  <option value="s" selected>秒 (s)</option>
-                  <option value="m">分钟 (m)</option>
-                  <option value="h">小时 (h)</option>
-                </select>
-                <span class="interval-prefix">一次</span>
+              <span class="settings-label">测速模式</span>
+              <div class="segmented" role="tablist" aria-label="测速模式">
+                <button type="button" class="seg-btn is-active" data-ping-mode="auto">自动定时测速</button>
+                <button type="button" class="seg-btn" data-ping-mode="manual">仅手动测速</button>
               </div>
             </div>
 
-            <div class="preset-row" aria-label="快捷预设">
-              <button type="button" class="preset-chip" data-preset="30:s">30s</button>
-              <button type="button" class="preset-chip is-active" data-preset="60:s">1m</button>
-              <button type="button" class="preset-chip" data-preset="5:m">5m</button>
-              <button type="button" class="preset-chip" data-preset="30:m">30m</button>
-              <button type="button" class="preset-chip" data-preset="1:h">1h</button>
-            </div>
-            <p class="settings-hint">最小间隔 10 秒；页面切到后台时自动暂停定时器，减少无效探测。</p>
-          </div>
-
-          <div class="send-footer">
-            <button type="button" id="btn-settings-ping-now" class="ping-all-btn">
-              <span class="ping-btn-icon" data-icon="radar"></span>
-              <span>立即测速一次</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Custom ACL STUN / DERP Card -->
-        <div class="files-card stun-card" id="settings-stun-card">
-          <div class="files-card-head">
-            <div>
-              <div class="inbox-head-left">
-                <h2 class="files-section-title">ACL 自定义 STUN / DERP</h2>
-                <span class="inbox-count tabular" id="settings-stun-count">0</span>
+            <div id="ping-interval-section" class="settings-interval-block">
+              <div class="settings-row">
+                <label class="settings-label" for="ping-interval-value">测速间隔</label>
+                <div class="interval-control">
+                  <span class="interval-prefix">每</span>
+                  <input type="number" id="ping-interval-value" class="interval-input tabular" min="1" max="999" value="60" />
+                  <select id="ping-interval-unit" class="interval-select" aria-label="时间单位">
+                    <option value="s" selected>秒 (s)</option>
+                    <option value="m">分钟 (m)</option>
+                    <option value="h">小时 (h)</option>
+                  </select>
+                  <span class="interval-prefix">一次</span>
+                </div>
               </div>
-              <p class="files-section-sub">读取自本机 /localapi/v0/derpmap（自定义 RegionID ≥ 900 或 STUNOnly）</p>
-            </div>
-            <button type="button" class="ping-all-btn inbox-refresh-btn js-stun-probe" title="探测自定义 STUN 延迟">
-              <span class="ping-btn-icon" data-icon="radar"></span>
-              <span>测 STUN</span>
-            </button>
-          </div>
-          <div class="inbox-list" id="settings-stun-list" role="list"></div>
-        </div>
-      </div>
-    </section>
 
-    <!-- Connection / API Error Banner -->
+              <div class="preset-row" aria-label="快捷预设">
+                <button type="button" class="preset-chip" data-preset="30:s">30s</button>
+                <button type="button" class="preset-chip is-active" data-preset="60:s">1m</button>
+                <button type="button" class="preset-chip" data-preset="5:m">5m</button>
+                <button type="button" class="preset-chip" data-preset="30:m">30m</button>
+                <button type="button" class="preset-chip" data-preset="1:h">1h</button>
+              </div>
+              <p class="settings-hint">最小间隔 10 秒；页面切到后台时自动暂停定时器，减少无效探测。</p>
+            </div>
+
+            <div class="send-footer">
+              <button type="button" id="btn-settings-ping-now" class="action-pill-btn">
+                <span class="ping-btn-icon" data-icon="radar"></span>
+                <span>立即测速一次</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="surface-card stun-card" id="settings-stun-card">
+            <div class="card-head-row">
+              <div>
+                <div class="head-left">
+                  <h2 class="section-title">ACL 自定义 STUN / DERP</h2>
+                  <span class="count-chip tabular" id="settings-stun-count">0</span>
+                </div>
+                <p class="section-sub">读取自本机 /localapi/v0/derpmap（RegionID ≥ 900 或 STUNOnly）</p>
+              </div>
+              <button type="button" class="action-pill-btn action-sm js-stun-probe" title="探测自定义 STUN 延迟">
+                <span class="ping-btn-icon" data-icon="radar"></span>
+                <span>测 STUN</span>
+              </button>
+            </div>
+            <div class="list-surface" id="settings-stun-list" role="list"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Error Banner -->
     <div id="error-banner" class="error-banner" role="alert" hidden>
       <span id="error-banner-text"></span>
     </div>
 
-    <!-- Read-Only Node Detail Popover -->
+    <!-- Node Detail Popover -->
     <div id="node-popover" class="popover-backdrop" aria-hidden="true">
       <div class="popover-card" role="dialog" aria-modal="true" aria-labelledby="popover-title">
         <div class="popover-head">
@@ -379,7 +522,7 @@
       </div>
     </div>
 
-    <!-- Toast Notification -->
+    <!-- Toast -->
     <div id="toast" class="toast" role="status" aria-live="polite" aria-hidden="true"></div>
   </div>
 

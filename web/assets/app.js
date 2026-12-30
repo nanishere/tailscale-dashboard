@@ -1,5 +1,6 @@
 (() => {
   const POLL_INTERVAL_MS = 2000;
+  const MAX_SPARK_POINTS = 30; // 30 samples * 2s = 60 seconds
   const PING_PREFS_KEY = "ts_dash_ping_prefs";
   const MIN_PING_INTERVAL_SEC = 10;
 
@@ -17,15 +18,15 @@
 
   function pingPrefsIntervalMs(prefs) {
     const mult = prefs.unit === "h" ? 3600 : prefs.unit === "m" ? 60 : 1;
-    const sec = Math.max(MIN_PING_INTERVAL_SEC, prefs.value * mult);
-    return sec * 1000;
+    return Math.max(MIN_PING_INTERVAL_SEC, prefs.value * mult) * 1000;
   }
 
   function formatPingSummary(prefs) {
     if (prefs.mode === "manual") return "仅手动测速";
     const unitLabel = prefs.unit === "h" ? "小时" : prefs.unit === "m" ? "分钟" : "秒";
     const sec = pingPrefsIntervalMs(prefs) / 1000;
-    if (sec === MIN_PING_INTERVAL_SEC && prefs.value * (prefs.unit === "h" ? 3600 : prefs.unit === "m" ? 60 : 1) < MIN_PING_INTERVAL_SEC) {
+    const rawSec = prefs.value * (prefs.unit === "h" ? 3600 : prefs.unit === "m" ? 60 : 1);
+    if (sec === MIN_PING_INTERVAL_SEC && rawSec < MIN_PING_INTERVAL_SEC) {
       return "每 10 秒自动 (下限)";
     }
     return `每 ${prefs.value} ${unitLabel}自动`;
@@ -34,6 +35,9 @@
   const state = {
     view: "overview",
     data: null,
+    caps: { liveTraffic: true, ping: true, taildrop: true, stun: true },
+    rxHistory: [],
+    txHistory: [],
     search: "",
     expandedId: null,
     privacy: false,
@@ -46,6 +50,9 @@
     pingPrefs: loadPingPrefs(),
     stunNodes: [],
     stunProbing: false,
+    logCategory: "all",
+    logQuery: "",
+    logs: [],
     selectedFile: null,
     selectedTargetId: "",
     targets: [],
@@ -63,25 +70,40 @@
       devices: document.getElementById("view-devices"),
       topology: document.getElementById("view-topology"),
       files: document.getElementById("view-files"),
+      logs: document.getElementById("view-logs"),
       settings: document.getElementById("view-settings"),
     },
     btnPrivacy: document.getElementById("btn-privacy"),
     btnRefresh: document.getElementById("btn-refresh"),
     liveDot: document.getElementById("live-dot"),
     liveText: document.getElementById("live-text"),
+    healthBanner: document.getElementById("health-banner"),
+    healthBannerText: document.getElementById("health-banner-text"),
     heroStatusDot: document.getElementById("hero-status-dot"),
     heroHost: document.getElementById("hero-host"),
     heroOnlineBtn: document.getElementById("hero-online-btn"),
     heroOnlineCount: document.getElementById("hero-online-count"),
     heroIpCopy: document.getElementById("hero-ip-copy"),
     heroIp: document.getElementById("hero-ip"),
-    heroFeatures: document.getElementById("hero-features"),
     heroDns: document.getElementById("hero-dns"),
+    heroDnsText: document.getElementById("hero-dns-text"),
+    heroFeatures: document.getElementById("hero-features"),
+    statDirect: document.getElementById("stat-direct"),
+    statRelay: document.getElementById("stat-relay"),
+    statOffline: document.getElementById("stat-offline"),
     rateDownVal: document.getElementById("rate-down-val"),
     rateDownUnit: document.getElementById("rate-down-unit"),
     rateUpVal: document.getElementById("rate-up-val"),
     rateUpUnit: document.getElementById("rate-up-unit"),
+    telemetryModeNote: document.getElementById("telemetry-mode-note"),
+    sparklineCloudNote: document.getElementById("sparkline-cloud-note"),
+    rxLine: document.getElementById("rx-line"),
+    rxArea: document.getElementById("rx-area"),
+    txLine: document.getElementById("tx-line"),
+    txArea: document.getElementById("tx-area"),
+    overviewStunItems: document.getElementById("overview-stun-items"),
     overviewCards: document.getElementById("overview-cards"),
+    btnSeeAllDevices: document.getElementById("btn-see-all-devices"),
     deviceSearch: document.getElementById("device-search"),
     deviceList: document.getElementById("device-list"),
     btnPingAll: document.getElementById("btn-ping-all"),
@@ -102,6 +124,9 @@
     popoverClose: document.getElementById("popover-close"),
     toast: document.getElementById("toast"),
     filesNavDot: document.getElementById("files-nav-dot"),
+    filesCloudBanner: document.getElementById("files-cloud-banner"),
+    filesSendCard: document.getElementById("files-send-card"),
+    filesInboxCard: document.getElementById("files-inbox-card"),
     filesLimitChip: document.getElementById("files-limit-chip"),
     fileInput: document.getElementById("file-input"),
     dropZone: document.getElementById("drop-zone"),
@@ -121,6 +146,10 @@
     inboxCount: document.getElementById("inbox-count"),
     inboxList: document.getElementById("inbox-list"),
     btnRefreshInbox: document.getElementById("btn-refresh-inbox"),
+    logsSearch: document.getElementById("logs-search"),
+    logsFilterBtns: Array.from(document.querySelectorAll("[data-log-cat]")),
+    logsList: document.getElementById("logs-list"),
+    btnRefreshLogs: document.getElementById("btn-refresh-logs"),
     pingStrategySummary: document.getElementById("ping-strategy-summary"),
     pingModeBtns: Array.from(document.querySelectorAll("[data-ping-mode]")),
     pingIntervalSection: document.getElementById("ping-interval-section"),
@@ -151,8 +180,8 @@
 
   function formatRate(bps) {
     const val = Math.max(0, Number(bps) || 0);
-    if (val >= 1024 * 1024 * 1024) return { value: (val / 1024 ** 3).toFixed(1), unit: "GB/s" };
-    if (val >= 1024 * 1024) return { value: (val / 1024 ** 2).toFixed(1), unit: "MB/s" };
+    if (val >= 1024 ** 3) return { value: (val / 1024 ** 3).toFixed(1), unit: "GB/s" };
+    if (val >= 1024 ** 2) return { value: (val / 1024 ** 2).toFixed(1), unit: "MB/s" };
     if (val >= 1024) return { value: (val / 1024).toFixed(1), unit: "KB/s" };
     return { value: String(Math.round(val)), unit: "B/s" };
   }
@@ -175,16 +204,18 @@
     return `${Math.floor(diffSec / 86400)} 天前`;
   }
 
+  function formatClock(iso) {
+    if (!iso) return "--:--:--";
+    const d = new Date(iso);
+    return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+  }
+
   function connMeta(connType, via) {
     switch (connType) {
-      case "direct":
-        return { cls: "conn-direct", text: via || "直连" };
-      case "relay":
-        return { cls: "conn-relay", text: via || "DERP" };
-      case "peer-relay":
-        return { cls: "conn-peer-relay", text: via || "对等中继" };
-      default:
-        return { cls: "conn-offline", text: "离线" };
+      case "direct": return { cls: "conn-direct", text: via || "直连" };
+      case "relay": return { cls: "conn-relay", text: via || "DERP" };
+      case "peer-relay": return { cls: "conn-peer-relay", text: via || "对等中继" };
+      default: return { cls: "conn-offline", text: "离线" };
     }
   }
 
@@ -197,16 +228,20 @@
     return { cls: "lat-slow", bars: 1, text };
   }
 
+  function peerLatencyShort(peer) {
+    if (!peer.online) return "";
+    if (!state.caps.ping) return "在线";
+    if (typeof peer.latencyMs === "number") return `${Math.round(peer.latencyMs * 10) / 10} ms`;
+    if (peer.pingStatus === "pinging") return "测速中";
+    if (peer.pingStatus === "timeout") return "超时";
+    return "--";
+  }
+
   function signalHTML(peer) {
-    if (peer.pingStatus === "pinging") {
-      return `<div class="latency-pill"><span class="lat-idle">测速中</span></div>`;
-    }
-    if (peer.pingStatus === "timeout") {
-      return `<div class="latency-pill"><span class="lat-timeout">超时</span></div>`;
-    }
-    if (typeof peer.latencyMs !== "number") {
-      return `<div class="latency-pill"><span class="lat-idle">--</span></div>`;
-    }
+    if (!state.caps.ping) return `<div class="latency-pill"><span class="lat-idle">在线</span></div>`;
+    if (peer.pingStatus === "pinging") return `<div class="latency-pill"><span class="lat-idle">测速中</span></div>`;
+    if (peer.pingStatus === "timeout") return `<div class="latency-pill"><span class="lat-timeout">超时</span></div>`;
+    if (typeof peer.latencyMs !== "number") return `<div class="latency-pill"><span class="lat-idle">--</span></div>`;
     const info = latencyClassAndBars(peer.latencyMs);
     return `
       <div class="latency-pill ${info.cls}">
@@ -216,18 +251,7 @@
           <span class="signal-bar ${info.bars >= 3 ? "is-on" : ""}"></span>
         </span>
         <span class="lat-text tabular">${esc(info.text)}</span>
-      </div>
-    `;
-  }
-
-  function peerLatencyShort(peer) {
-    if (!peer.online) return "";
-    if (typeof peer.latencyMs === "number") {
-      return `${Math.round(peer.latencyMs * 10) / 10} ms`;
-    }
-    if (peer.pingStatus === "pinging") return "测速中";
-    if (peer.pingStatus === "timeout") return "超时";
-    return "--";
+      </div>`;
   }
 
   function showToast(msg) {
@@ -257,11 +281,8 @@
     btn.dataset.origHtml = prevHTML;
     btn.classList.add("is-copied");
     const iconSpan = btn.querySelector(".copy-chip-icon");
-    if (iconSpan) {
-      iconSpan.innerHTML = window.TSIcons.ui.check;
-    } else {
-      btn.innerHTML = window.TSIcons.ui.check;
-    }
+    if (iconSpan) iconSpan.innerHTML = window.TSIcons.ui.check;
+    else btn.innerHTML = window.TSIcons.ui.check;
     clearTimeout(btn._copyTimer);
     btn._copyTimer = setTimeout(() => {
       btn.classList.remove("is-copied");
@@ -287,27 +308,66 @@
     showToast(`已复制${label}：${text}`);
   }
 
+  function copyChipHTML(value, copyLabel, shortText, ariaTitle) {
+    const isCopied = state.copiedKey === `${copyLabel}:${value}`;
+    const icon = isCopied ? window.TSIcons.ui.check : window.TSIcons.ui.copy;
+    return `<button type="button" class="copy-chip ${isCopied ? "is-copied" : ""}" data-copy="${esc(value)}" data-copy-label="${esc(copyLabel)}" aria-label="${esc(ariaTitle)}" title="${esc(ariaTitle)}"><span class="copy-chip-icon">${icon}</span><span>${esc(shortText)}</span></button>`;
+  }
+
   function setView(next) {
     if (!dom.views[next]) return;
     state.view = next;
-    dom.navBtns.forEach((btn) => {
-      btn.classList.toggle("is-active", btn.dataset.view === next);
-    });
-    Object.entries(dom.views).forEach(([key, el]) => {
-      el.classList.toggle("is-active", key === next);
-    });
+    dom.navBtns.forEach((btn) => btn.classList.toggle("is-active", btn.dataset.view === next));
+    Object.entries(dom.views).forEach(([key, el]) => el.classList.toggle("is-active", key === next));
     topo.setVisible(next === "topology");
-    if (next === "files") {
+    if (next === "files" && state.caps.taildrop) {
       fetchFileTargets();
       fetchFileInbox();
     }
-    if (next === "devices" || next === "settings") {
+    if ((next === "devices" || next === "settings") && state.caps.stun) {
       fetchSTUN();
+    }
+    if (next === "logs") {
+      fetchLogs();
     }
     if (history.replaceState) {
       const hash = next === "overview" ? "" : `#${next}`;
       history.replaceState(null, "", `${location.pathname}${location.search}${hash}`);
     }
+  }
+
+  function buildSparkPath(values, maxVal, w, h, padTop = 10, padBot = 6) {
+    if (!values.length) return { line: "", area: "" };
+    const usableH = h - padTop - padBot;
+    const pts = values.map((v, i) => {
+      const x = values.length === 1 ? w : (i / (MAX_SPARK_POINTS - 1)) * w;
+      const offset = MAX_SPARK_POINTS - values.length;
+      const px = values.length === 1 ? w : ((i + offset) / (MAX_SPARK_POINTS - 1)) * w;
+      const y = padTop + usableH * (1 - Math.min(1, v / maxVal));
+      return [px, y];
+    });
+    const line = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
+    const first = pts[0];
+    const last = pts[pts.length - 1];
+    const area = `${line} L${last[0].toFixed(1)},${h} L${first[0].toFixed(1)},${h} Z`;
+    return { line, area };
+  }
+
+  function renderSparkline() {
+    if (!state.caps.liveTraffic) {
+      dom.sparklineCloudNote.hidden = false;
+      dom.telemetryModeNote.textContent = "Cloud 只读";
+      return;
+    }
+    dom.sparklineCloudNote.hidden = true;
+    dom.telemetryModeNote.textContent = "2s 采样";
+    const maxVal = Math.max(1024, ...state.rxHistory, ...state.txHistory) * 1.15;
+    const rx = buildSparkPath(state.rxHistory, maxVal, 420, 118);
+    const tx = buildSparkPath(state.txHistory, maxVal, 420, 118);
+    dom.rxLine.setAttribute("d", rx.line);
+    dom.rxArea.setAttribute("d", rx.area);
+    dom.txLine.setAttribute("d", tx.line);
+    dom.txArea.setAttribute("d", tx.area);
   }
 
   function openPopover(node, isSelf) {
@@ -338,39 +398,31 @@
     } else {
       const meta = connMeta(node.connectionType, node.via);
       items.push({ label: "连接方式", val: meta.text });
-      items.push({
-        label: "延迟",
-        val: node.online ? (typeof node.latencyMs === "number" ? `${node.latencyMs.toFixed(1)} ms` : peerLatencyShort(node)) : "离线",
-      });
+      items.push({ label: "延迟", val: node.online ? (typeof node.latencyMs === "number" ? `${node.latencyMs.toFixed(1)} ms` : peerLatencyShort(node)) : "离线" });
       items.push({ label: "系统", val: node.os || "-" });
       items.push({ label: "DERP 区域", val: node.relay || "-" });
       if (node.osHostName) items.push({ label: "OS 主机名", val: node.osHostName });
       if (node.curAddr) items.push({ label: "直连端点", val: node.curAddr, full: true });
       if (node.peerRelay) items.push({ label: "对等中继", val: node.peerRelay, full: true });
-      items.push({ label: "累计接收 (Rx)", val: formatBytes(node.rxBytes) });
-      items.push({ label: "累计发送 (Tx)", val: formatBytes(node.txBytes) });
+      if (state.caps.liveTraffic) {
+        items.push({ label: "累计接收 (Rx)", val: formatBytes(node.rxBytes) });
+        items.push({ label: "累计发送 (Tx)", val: formatBytes(node.txBytes) });
+      }
       if (node.dnsName) items.push({ label: "MagicDNS", val: node.dnsName, full: true });
       if (node.allowedIPs?.length) items.push({ label: "AllowedIPs", val: node.allowedIPs.join(", "), full: true });
       if (!node.online && node.lastSeen) items.push({ label: "最近在线", val: formatRelativeTime(node.lastSeen), full: true });
     }
 
     const quickRow = quickBtns.length ? `<div class="popover-quick-copy popover-full">${quickBtns.join("")}</div>` : "";
-    dom.popoverBody.innerHTML = quickRow + items
-      .map(
-        (it) => `
-        <div class="detail-item ${it.full ? "popover-full" : ""}">
-          <span class="detail-label">${esc(it.label)}</span>
-          <span class="detail-val">${esc(it.val)}</span>
-        </div>`
-      )
-      .join("");
+    dom.popoverBody.innerHTML = quickRow + items.map((it) => `
+      <div class="detail-item ${it.full ? "popover-full" : ""}">
+        <span class="detail-label">${esc(it.label)}</span>
+        <span class="detail-val">${esc(it.val)}</span>
+      </div>`).join("");
 
     dom.popoverBody.querySelectorAll("[data-pop-copy]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        copyText(btn.getAttribute("data-pop-copy"), btn.getAttribute("data-pop-label") || "内容", btn);
-      });
+      btn.addEventListener("click", () => copyText(btn.getAttribute("data-pop-copy"), btn.getAttribute("data-pop-label") || "内容", btn));
     });
-
     dom.popover.dataset.open = "true";
     dom.popover.setAttribute("aria-hidden", "false");
   }
@@ -380,23 +432,43 @@
     dom.popover.setAttribute("aria-hidden", "true");
   }
 
+  function applyCapabilities(caps) {
+    state.caps = caps || { liveTraffic: true, ping: true, taildrop: true, stun: true };
+    dom.btnPingAll.disabled = !state.caps.ping || state.pinging;
+    dom.btnTopoPing.disabled = !state.caps.ping || state.pinging;
+    dom.btnSettingsPingNow.disabled = !state.caps.ping || state.pinging;
+    dom.stunProbeBtns.forEach((b) => { b.disabled = !state.caps.stun || state.stunProbing; });
+
+    dom.filesCloudBanner.hidden = state.caps.taildrop;
+    dom.filesSendCard.hidden = !state.caps.taildrop;
+    dom.filesInboxCard.hidden = !state.caps.taildrop;
+  }
+
   function renderOverview(data) {
-    const { self, summary, traffic, peers } = data;
+    const { self, summary, traffic, peers, health } = data;
+    if (health && health.length) {
+      dom.healthBannerText.textContent = health[0];
+      dom.healthBanner.hidden = false;
+    } else {
+      dom.healthBanner.hidden = true;
+    }
+
     dom.heroHost.textContent = self.hostName || "Tailscale";
     dom.heroIp.textContent = self.ip || "--";
     dom.heroOnlineCount.textContent = `${summary.online}/${summary.total}`;
     dom.heroStatusDot.classList.toggle("is-offline", self.backendState !== "Running");
-    dom.heroDns.textContent = self.dnsName || "";
+    dom.heroDnsText.textContent = self.dnsName || "MagicDNS";
+    dom.heroDns.hidden = !self.dnsName;
+
+    dom.statDirect.textContent = String(summary.directCount || 0);
+    dom.statRelay.textContent = String(summary.relayCount || 0);
+    dom.statOffline.textContent = String(Math.max(0, summary.total - summary.online));
 
     const features = [];
     if (self.subnetRouter) features.push({ icon: "route", text: "子网路由" });
     if (self.exitNodeOption) features.push({ icon: "globe", text: "出口可选" });
     if (self.magicDnsEnabled) features.push({ icon: "shield", text: "MagicDNS" });
-    dom.heroFeatures.innerHTML = features
-      .map(
-        (f) => `<span class="feature-chip">${window.TSIcons.ui[f.icon] || ""}${esc(f.text)}</span>`
-      )
-      .join("");
+    dom.heroFeatures.innerHTML = features.map((f) => `<span class="feature-chip">${window.TSIcons.ui[f.icon] || ""}${esc(f.text)}</span>`).join("");
 
     const down = formatRate(traffic.rxBps);
     const up = formatRate(traffic.txBps);
@@ -405,32 +477,35 @@
     dom.rateUpVal.textContent = up.value;
     dom.rateUpUnit.textContent = up.unit;
 
-    // Show compact bottom cards matching fnOS style (up to 6 cards cleanly)
+    if (state.caps.liveTraffic) {
+      state.rxHistory.push(Math.max(0, Number(traffic.rxBps) || 0));
+      state.txHistory.push(Math.max(0, Number(traffic.txBps) || 0));
+      if (state.rxHistory.length > MAX_SPARK_POINTS) state.rxHistory.shift();
+      if (state.txHistory.length > MAX_SPARK_POINTS) state.txHistory.shift();
+    }
+    renderSparkline();
+
     const preview = peers.slice(0, 6);
-    dom.overviewCards.innerHTML = preview
-      .map((p) => {
-        const osKind = window.TSIcons.osKind(p.os, false);
-        const meta = connMeta(p.connectionType, p.via);
-        const latText = peerLatencyShort(p);
-        return `
-          <button type="button" class="mini-card ${p.online ? "" : "is-offline"}" data-peer-id="${esc(p.id)}" role="listitem">
-            <span class="os-badge os-${osKind}">${window.TSIcons.osSVG(osKind)}</span>
-            <span class="mini-info">
-              <span class="mini-name privacy-target">${esc(p.hostName)}</span>
-              <span class="mini-sub">
-                <span class="conn-tag ${meta.cls}">${esc(meta.text)}</span>
-                <span class="privacy-target tabular">${esc(p.ip)}</span>
-              </span>
+    dom.overviewCards.innerHTML = preview.map((p) => {
+      const osKind = window.TSIcons.osKind(p.os, false);
+      const meta = connMeta(p.connectionType, p.via);
+      const latText = peerLatencyShort(p);
+      return `
+        <button type="button" class="mini-card ${p.online ? "" : "is-offline"}" data-peer-id="${esc(p.id)}" role="listitem">
+          <span class="os-badge os-${osKind}">${window.TSIcons.osSVG(osKind)}</span>
+          <span class="mini-info">
+            <span class="mini-name privacy-target">${esc(p.hostName)}</span>
+            <span class="mini-sub">
+              <span class="conn-tag ${meta.cls}">${esc(meta.text)}</span>
+              <span class="privacy-target">${esc(p.ip)}</span>
             </span>
-            <span class="mini-right">
-              <span class="mini-status ${p.online ? "online" : "offline"}">
-                <span class="mini-dot"></span>${p.online ? "在线" : "离线"}
-              </span>
-              ${latText ? `<span class="mini-lat tabular">${esc(latText)}</span>` : ""}
-            </span>
-          </button>`;
-      })
-      .join("");
+          </span>
+          <span class="mini-right">
+            <span class="mini-status ${p.online ? "online" : "offline"}"><span class="mini-dot"></span>${p.online ? "在线" : "离线"}</span>
+            ${latText ? `<span class="mini-lat tabular">${esc(latText)}</span>` : ""}
+          </span>
+        </button>`;
+    }).join("");
 
     dom.overviewCards.querySelectorAll(".mini-card").forEach((card) => {
       card.addEventListener("click", () => {
@@ -440,23 +515,13 @@
     });
   }
 
-  function copyChipHTML(value, copyLabel, shortText, ariaTitle) {
-    const isCopied = state.copiedKey === `${copyLabel}:${value}`;
-    const icon = isCopied ? window.TSIcons.ui.check : window.TSIcons.ui.copy;
-    return `<button type="button" class="copy-chip ${isCopied ? "is-copied" : ""}" data-copy="${esc(value)}" data-copy-label="${esc(copyLabel)}" aria-label="${esc(ariaTitle)}" title="${esc(ariaTitle)}"><span class="copy-chip-icon">${icon}</span><span>${esc(shortText)}</span></button>`;
-  }
-
   function renderDevices(data) {
     const q = state.search.trim().toLowerCase();
     const match = (fields) => !q || fields.some((f) => String(f || "").toLowerCase().includes(q));
-
-    const selfMatched = match([data.self.hostName, data.self.ip, data.self.os, data.self.dnsName, "本机"]);
-    const filteredPeers = data.peers.filter((p) =>
-      match([p.hostName, p.ip, p.os, p.dnsName, p.via, p.relay])
-    );
+    const selfMatched = match([data.self.hostName, data.self.osHostName, data.self.ip, data.self.os, data.self.dnsName, "本机"]);
+    const filteredPeers = data.peers.filter((p) => match([p.hostName, p.osHostName, p.ip, p.os, p.dnsName, p.via, p.relay]));
 
     const rows = [];
-
     if (selfMatched) {
       const s = data.self;
       rows.push(`
@@ -464,9 +529,7 @@
           <div class="device-row" data-expand="__self__" tabindex="0" role="button">
             <span class="os-badge os-nas">${window.TSIcons.osSVG("nas")}</span>
             <span class="row-main">
-              <span class="row-title-line">
-                <span class="row-name privacy-target">${esc(s.hostName)}</span>
-              </span>
+              <span class="row-title-line"><span class="row-name privacy-target">${esc(s.hostName)}</span></span>
               <span class="row-ip privacy-target tabular">${esc(s.ip)}</span>
             </span>
             <span class="row-right">
@@ -477,25 +540,20 @@
               </span>
             </span>
           </div>
-          ${
-            state.expandedId === "__self__"
-              ? `<div class="device-detail">
-                  <div class="detail-item"><span class="detail-label">MagicDNS</span><span class="detail-val privacy-target">${esc(s.dnsName || "-")}</span></div>
-                  ${s.osHostName ? `<div class="detail-item"><span class="detail-label">OS 主机名</span><span class="detail-val privacy-target">${esc(s.osHostName)}</span></div>` : ""}
-                  <div class="detail-item"><span class="detail-label">系统 / Tailscale</span><span class="detail-val">${esc(s.os || "-")} · ${esc(s.version || "-")}</span></div>
-                  <div class="detail-item"><span class="detail-label">默认 DERP</span><span class="detail-val">${esc(s.relay || "-")}</span></div>
-                  <div class="detail-item"><span class="detail-label">AllowedIPs</span><span class="detail-val">${esc((s.allowedIPs || []).join(", ") || "-")}</span></div>
-                </div>`
-              : ""
-          }
-        </div>
-      `);
+          ${state.expandedId === "__self__" ? `
+            <div class="device-detail">
+              <div class="detail-item"><span class="detail-label">MagicDNS</span><span class="detail-val privacy-target">${esc(s.dnsName || "-")}</span></div>
+              ${s.osHostName ? `<div class="detail-item"><span class="detail-label">OS 主机名</span><span class="detail-val privacy-target">${esc(s.osHostName)}</span></div>` : ""}
+              <div class="detail-item"><span class="detail-label">系统 / Tailscale</span><span class="detail-val">${esc(s.os || "-")} · ${esc(s.version || "-")}</span></div>
+              <div class="detail-item"><span class="detail-label">默认 DERP</span><span class="detail-val">${esc(s.relay || "-")}</span></div>
+              <div class="detail-item"><span class="detail-label">AllowedIPs</span><span class="detail-val">${esc((s.allowedIPs || []).join(", ") || "-")}</span></div>
+            </div>` : ""}
+        </div>`);
     }
 
     for (const p of filteredPeers) {
       const osKind = window.TSIcons.osKind(p.os, false);
       const meta = connMeta(p.connectionType, p.via);
-      const isExpanded = state.expandedId === p.id;
       rows.push(`
         <div class="device-row-wrap" role="listitem">
           <div class="device-row ${p.online ? "" : "is-offline"}" data-expand="${esc(p.id)}" tabindex="0" role="button">
@@ -515,26 +573,20 @@
               </span>
             </span>
           </div>
-          ${
-            isExpanded
-              ? `<div class="device-detail">
-                  <div class="detail-item"><span class="detail-label">MagicDNS</span><span class="detail-val privacy-target">${esc(p.dnsName || "-")}</span></div>
-                  ${p.osHostName ? `<div class="detail-item"><span class="detail-label">OS 主机名</span><span class="detail-val privacy-target">${esc(p.osHostName)}</span></div>` : ""}
-                  <div class="detail-item"><span class="detail-label">系统 / 区域</span><span class="detail-val">${esc(p.os || "-")} · ${esc(p.relay || "-")}</span></div>
-                  <div class="detail-item"><span class="detail-label">直连端点 / 中继</span><span class="detail-val">${esc(p.curAddr || p.peerRelay || "经 DERP 中继")}</span></div>
-                  <div class="detail-item"><span class="detail-label">累计流量 (Rx / Tx)</span><span class="detail-val">${esc(formatBytes(p.rxBytes))} / ${esc(formatBytes(p.txBytes))}</span></div>
-                  <div class="detail-item"><span class="detail-label">AllowedIPs</span><span class="detail-val">${esc((p.allowedIPs || []).join(", ") || "-")}</span></div>
-                  <div class="detail-item"><span class="detail-label">最近在线</span><span class="detail-val">${esc(p.online ? "当前在线" : formatRelativeTime(p.lastSeen))}</span></div>
-                </div>`
-              : ""
-          }
-        </div>
-      `);
+          ${state.expandedId === p.id ? `
+            <div class="device-detail">
+              <div class="detail-item"><span class="detail-label">MagicDNS</span><span class="detail-val privacy-target">${esc(p.dnsName || "-")}</span></div>
+              ${p.osHostName ? `<div class="detail-item"><span class="detail-label">OS 主机名</span><span class="detail-val privacy-target">${esc(p.osHostName)}</span></div>` : ""}
+              <div class="detail-item"><span class="detail-label">系统 / 区域</span><span class="detail-val">${esc(p.os || "-")} · ${esc(p.relay || "-")}</span></div>
+              <div class="detail-item"><span class="detail-label">直连端点 / 中继</span><span class="detail-val">${esc(p.curAddr || p.peerRelay || "经 DERP 中继")}</span></div>
+              ${state.caps.liveTraffic ? `<div class="detail-item"><span class="detail-label">累计流量 (Rx / Tx)</span><span class="detail-val">${esc(formatBytes(p.rxBytes))} / ${esc(formatBytes(p.txBytes))}</span></div>` : ""}
+              <div class="detail-item"><span class="detail-label">AllowedIPs</span><span class="detail-val">${esc((p.allowedIPs || []).join(", ") || "-")}</span></div>
+              <div class="detail-item"><span class="detail-label">最近在线</span><span class="detail-val">${esc(p.online ? "当前在线" : formatRelativeTime(p.lastSeen))}</span></div>
+            </div>` : ""}
+        </div>`);
     }
 
-    dom.deviceList.innerHTML = rows.length
-      ? rows.join("")
-      : `<div class="empty-state">没有匹配「${esc(state.search)}」的设备</div>`;
+    dom.deviceList.innerHTML = rows.length ? rows.join("") : `<div class="empty-state">没有匹配「${esc(state.search)}」的设备</div>`;
 
     dom.deviceList.querySelectorAll("[data-copy]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
@@ -551,20 +603,19 @@
       };
       row.addEventListener("click", toggle);
       row.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          toggle();
-        }
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); }
       });
     });
   }
 
   function renderAll(data) {
     state.data = data;
-    dom.liveText.textContent = data.mode === "mock" ? "只读 · 演示" : "只读";
+    applyCapabilities(data.capabilities);
+    const modeLabel = data.mode === "mock" ? "Mock" : data.mode === "cloud" ? "Cloud" : "Local";
+    dom.liveText.textContent = modeLabel;
     dom.liveDot.classList.remove("is-error");
+    dom.liveDot.classList.toggle("is-cloud", data.mode === "cloud");
     dom.errorBanner.hidden = true;
-
     renderOverview(data);
     renderDevices(data);
     topo.setData(data);
@@ -572,9 +623,9 @@
 
   function setPingingUI(flag) {
     state.pinging = flag;
-    dom.btnPingAll.disabled = flag;
-    dom.btnTopoPing.disabled = flag;
-    dom.btnSettingsPingNow.disabled = flag;
+    dom.btnPingAll.disabled = flag || !state.caps.ping;
+    dom.btnTopoPing.disabled = flag || !state.caps.ping;
+    dom.btnSettingsPingNow.disabled = flag || !state.caps.ping;
     dom.pingAllLabel.textContent = flag ? "测速中..." : "全部测速";
     dom.btnPingAll.classList.toggle("is-spinning", flag);
     dom.btnTopoPing.classList.toggle("is-spinning", flag);
@@ -586,9 +637,7 @@
     try {
       const res = await fetch("/api/dashboard", { cache: "no-store" });
       const payload = await res.json();
-      if (!res.ok) {
-        throw new Error(payload.error || "接口暂不可用");
-      }
+      if (!res.ok) throw new Error(payload.error || "接口暂不可用");
       renderAll(payload);
     } catch (err) {
       dom.liveDot.classList.add("is-error");
@@ -600,7 +649,7 @@
   }
 
   async function triggerPingAll(silent = false) {
-    if (state.pinging) return;
+    if (state.pinging || !state.caps.ping) return;
     setPingingUI(true);
     try {
       const res = await fetch("/api/ping", { method: "POST" });
@@ -615,49 +664,50 @@
     }
   }
 
-  // Events
-  dom.navBtns.forEach((btn) => {
-    btn.addEventListener("click", () => setView(btn.dataset.view));
-  });
+  // Logs
+  function renderLogs() {
+    if (!state.logs.length) {
+      dom.logsList.innerHTML = `<div class="empty-state">暂无匹配的日志事件</div>`;
+      return;
+    }
+    dom.logsList.innerHTML = state.logs.map((e) => `
+      <div class="log-row">
+        <span class="log-time tabular">${esc(formatClock(e.time))}</span>
+        <span class="log-tag lvl-${esc(e.level)} cat-${esc(e.category)}">${esc(e.category)}</span>
+        <span class="log-msg">${esc(e.message)}</span>
+      </div>`).join("");
+  }
 
-  dom.heroOnlineBtn.addEventListener("click", () => setView("devices"));
+  async function fetchLogs(manual = false) {
+    if (manual) dom.btnRefreshLogs.classList.add("is-spinning");
+    try {
+      const params = new URLSearchParams();
+      if (state.logCategory && state.logCategory !== "all") params.set("category", state.logCategory);
+      if (state.logQuery.trim()) params.set("q", state.logQuery.trim());
+      const res = await fetch(`/api/logs?${params.toString()}`, { cache: "no-store" });
+      if (!res.ok) return;
+      const payload = await res.json();
+      state.logs = payload.events || [];
+      renderLogs();
+    } catch {
+      // ignore transient errors
+    } finally {
+      if (manual) setTimeout(() => dom.btnRefreshLogs.classList.remove("is-spinning"), 260);
+    }
+  }
 
-  dom.heroIpCopy.addEventListener("click", () => {
-    if (state.data?.self?.ip) copyText(state.data.self.ip, "本机 IP");
+  dom.logsFilterBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.logCategory = btn.dataset.logCat || "all";
+      dom.logsFilterBtns.forEach((b) => b.classList.toggle("is-active", b === btn));
+      fetchLogs(false);
+    });
   });
-  dom.heroDns.addEventListener("click", () => {
-    if (state.data?.self?.dnsName) copyText(state.data.self.dnsName, "本机 MagicDNS");
+  dom.logsSearch.addEventListener("input", (e) => {
+    state.logQuery = e.target.value;
+    fetchLogs(false);
   });
-
-  dom.btnPrivacy.addEventListener("click", () => {
-    state.privacy = !state.privacy;
-    dom.shell.classList.toggle("privacy-mode", state.privacy);
-    dom.btnPrivacy.classList.toggle("is-active", state.privacy);
-    dom.btnPrivacy.setAttribute("aria-pressed", String(state.privacy));
-    dom.btnPrivacy.innerHTML = state.privacy ? window.TSIcons.ui["eye-off"] : window.TSIcons.ui.eye;
-    topo.setPrivacy(state.privacy);
-  });
-
-  dom.btnRefresh.addEventListener("click", () => fetchDashboard(true));
-  dom.deviceSearch.addEventListener("input", (e) => {
-    state.search = e.target.value;
-    if (state.data) renderDevices(state.data);
-  });
-
-  dom.btnPingAll.addEventListener("click", () => triggerPingAll(false));
-  dom.btnTopoPing.addEventListener("click", () => triggerPingAll(false));
-  dom.btnSettingsPingNow.addEventListener("click", () => triggerPingAll(false));
-  dom.btnTopoZoomIn.addEventListener("click", () => topo.zoomBy(1.2));
-  dom.btnTopoZoomOut.addEventListener("click", () => topo.zoomBy(0.82));
-  dom.btnTopoReset.addEventListener("click", () => topo.resetView());
-
-  dom.popoverClose.addEventListener("click", closePopover);
-  dom.popover.addEventListener("click", (e) => {
-    if (e.target === dom.popover) closePopover();
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && dom.popover.dataset.open === "true") closePopover();
-  });
+  dom.btnRefreshLogs.addEventListener("click", () => fetchLogs(true));
 
   // Taildrop Files
   function updateSendButtonState() {
@@ -686,24 +736,19 @@
       dom.fileTargets.innerHTML = `<div class="empty-state" style="grid-column:1/-1;padding:16px">暂无可接收 Taildrop 的在线设备</div>`;
       return;
     }
-    if (!state.targets.some((t) => t.id === state.selectedTargetId)) {
-      state.selectedTargetId = state.targets[0].id;
-    }
-    dom.fileTargets.innerHTML = state.targets
-      .map((t) => {
-        const osKind = window.TSIcons.osKind(t.os, false);
-        const sel = t.id === state.selectedTargetId ? "is-selected" : "";
-        return `
-          <button type="button" class="target-chip ${sel}" data-target-id="${esc(t.id)}" role="radio" aria-checked="${t.id === state.selectedTargetId}">
-            <span class="os-badge os-${osKind}" style="width:28px;height:28px;border-radius:8px">${window.TSIcons.osSVG(osKind)}</span>
-            <span class="target-chip-info">
-              <span class="target-chip-name privacy-target">${esc(t.hostName)}</span>
-              <span class="target-chip-ip privacy-target">${esc(t.ip || "-")}</span>
-            </span>
-          </button>`;
-      })
-      .join("");
-
+    if (!state.targets.some((t) => t.id === state.selectedTargetId)) state.selectedTargetId = state.targets[0].id;
+    dom.fileTargets.innerHTML = state.targets.map((t) => {
+      const osKind = window.TSIcons.osKind(t.os, false);
+      const sel = t.id === state.selectedTargetId ? "is-selected" : "";
+      return `
+        <button type="button" class="target-chip ${sel}" data-target-id="${esc(t.id)}" role="radio" aria-checked="${t.id === state.selectedTargetId}">
+          <span class="os-badge os-${osKind}" style="width:28px;height:28px;border-radius:8px">${window.TSIcons.osSVG(osKind)}</span>
+          <span class="target-chip-info">
+            <span class="target-chip-name privacy-target">${esc(t.hostName)}</span>
+            <span class="target-chip-ip privacy-target">${esc(t.ip || "-")}</span>
+          </span>
+        </button>`;
+    }).join("");
     dom.fileTargets.querySelectorAll(".target-chip").forEach((chip) => {
       chip.addEventListener("click", () => {
         state.selectedTargetId = chip.dataset.targetId;
@@ -719,41 +764,36 @@
     dom.inboxCount.textContent = String(count);
     dom.filesNavDot.hidden = count === 0;
     dom.filesLimitChip.textContent = `上限 ${formatBytes(state.maxUploadBytes).replace(".00 ", " ").replace(".0 ", " ")}`;
-
     if (!count) {
-      dom.inboxList.innerHTML = `<div class="empty-state" style="padding:26px 16px">收件箱为空，其他设备用 Taildrop 发来的文件会显示在这里</div>`;
+      dom.inboxList.innerHTML = `<div class="empty-state" style="padding:24px 16px">收件箱为空，其他设备用 Taildrop 发来的文件会显示在这里</div>`;
       return;
     }
-
-    dom.inboxList.innerHTML = state.inbox
-      .map((f) => {
-        const metaParts = [formatBytes(f.size)];
-        if (f.sender) metaParts.push(`来自 ${f.sender}`);
-        if (f.receivedAt) metaParts.push(formatRelativeTime(f.receivedAt));
-        const saveBtn = state.saveEnabled
-          ? `<button type="button" class="inbox-action-btn" data-save="${esc(f.name)}">${window.TSIcons.ui.save}<span>存到 NAS</span></button>`
-          : "";
-        return `
-          <div class="inbox-row" role="listitem">
-            <span class="inbox-file-icon">${window.TSIcons.ui.file}</span>
-            <div class="inbox-info">
-              <div class="inbox-name">${esc(f.name)}</div>
-              <div class="inbox-meta tabular">${esc(metaParts.join(" · "))}</div>
-            </div>
-            <div class="inbox-actions">
-              ${saveBtn}
-              <button type="button" class="inbox-action-btn" data-download="${esc(f.name)}">${window.TSIcons.ui.download}<span>下载</span></button>
-            </div>
-          </div>`;
-      })
-      .join("");
+    dom.inboxList.innerHTML = state.inbox.map((f) => {
+      const metaParts = [formatBytes(f.size)];
+      if (f.sender) metaParts.push(`来自 ${f.sender}`);
+      if (f.receivedAt) metaParts.push(formatRelativeTime(f.receivedAt));
+      const saveBtn = state.saveEnabled
+        ? `<button type="button" class="inbox-action-btn" data-save="${esc(f.name)}">${window.TSIcons.ui.save}<span>存到 NAS</span></button>`
+        : "";
+      return `
+        <div class="inbox-row" role="listitem">
+          <span class="inbox-file-icon">${window.TSIcons.ui.file}</span>
+          <div class="inbox-info">
+            <div class="inbox-name">${esc(f.name)}</div>
+            <div class="inbox-meta tabular">${esc(metaParts.join(" · "))}</div>
+          </div>
+          <div class="inbox-actions">
+            ${saveBtn}
+            <button type="button" class="inbox-action-btn" data-download="${esc(f.name)}">${window.TSIcons.ui.download}<span>下载</span></button>
+          </div>
+        </div>`;
+    }).join("");
 
     dom.inboxList.querySelectorAll("[data-download]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const name = btn.getAttribute("data-download");
-        const url = `/api/files/download/${encodeURIComponent(name)}`;
         const a = document.createElement("a");
-        a.href = url;
+        a.href = `/api/files/download/${encodeURIComponent(name)}`;
         a.download = name;
         document.body.appendChild(a);
         a.click();
@@ -782,18 +822,18 @@
   }
 
   async function fetchFileTargets() {
+    if (!state.caps.taildrop) return;
     try {
       const res = await fetch("/api/files/targets", { cache: "no-store" });
       if (!res.ok) return;
       const payload = await res.json();
       state.targets = payload.targets || [];
       renderFileTargets();
-    } catch {
-      // Keep previous list on transient error
-    }
+    } catch { /* ignore */ }
   }
 
   async function fetchFileInbox(manual = false) {
+    if (!state.caps.taildrop) return;
     if (manual) dom.btnRefreshInbox.classList.add("is-spinning");
     try {
       const res = await fetch("/api/files/inbox", { cache: "no-store" });
@@ -803,9 +843,7 @@
       state.saveEnabled = Boolean(payload.saveEnabled);
       if (payload.maxUploadBytes) state.maxUploadBytes = payload.maxUploadBytes;
       renderInbox();
-    } catch {
-      // Silent retry next cycle
-    } finally {
+    } catch { /* ignore */ } finally {
       if (manual) setTimeout(() => dom.btnRefreshInbox.classList.remove("is-spinning"), 260);
     }
   }
@@ -822,7 +860,6 @@
       showSendStatus(`文件超过上限（${formatBytes(state.maxUploadBytes)}）`, true);
       return;
     }
-
     state.sending = true;
     dom.sendStatusMsg.hidden = true;
     dom.sendProgressWrap.hidden = false;
@@ -832,165 +869,70 @@
     updateSendButtonState();
 
     const fd = new FormData();
-    // Append targetId before file so streaming multipart parser knows target immediately.
     fd.append("targetId", state.selectedTargetId);
     fd.append("file", state.selectedFile, state.selectedFile.name);
-
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/files/send");
-
     xhr.upload.addEventListener("progress", (e) => {
       if (!e.lengthComputable) return;
       const pct = Math.min(99, Math.round((e.loaded / e.total) * 100));
       dom.sendProgressPct.textContent = `${pct}%`;
       dom.sendProgressBar.style.width = `${pct}%`;
-      if (pct >= 99) {
-        dom.sendProgressText.textContent = "正在通过 Taildrop 推送...";
-      }
+      if (pct >= 99) dom.sendProgressText.textContent = "正在通过 Taildrop 推送...";
     });
-
     xhr.addEventListener("load", () => {
       state.sending = false;
       let payload = {};
-      try {
-        payload = JSON.parse(xhr.responseText || "{}");
-      } catch {
-        // ignore
-      }
+      try { payload = JSON.parse(xhr.responseText || "{}"); } catch { /* ignore */ }
       if (xhr.status >= 200 && xhr.status < 300) {
         const sentName = payload.filename || state.selectedFile.name;
         dom.sendProgressPct.textContent = "100%";
         dom.sendProgressBar.style.width = "100%";
         setSelectedFile(null);
         showSendStatus(`已发送：${sentName}`);
-        showToast(`Taildrop 发送成功`);
-        setTimeout(() => {
-          dom.sendProgressWrap.hidden = true;
-        }, 1200);
+        showToast("Taildrop 发送成功");
+        setTimeout(() => { dom.sendProgressWrap.hidden = true; }, 1200);
       } else {
         dom.sendProgressWrap.hidden = true;
         showSendStatus(payload.error || "发送失败", true);
       }
       updateSendButtonState();
     });
-
     xhr.addEventListener("error", () => {
       state.sending = false;
       dom.sendProgressWrap.hidden = true;
       showSendStatus("网络错误，发送中止", true);
       updateSendButtonState();
     });
-
     xhr.send(fd);
   }
 
-  dom.dropZone.addEventListener("click", (e) => {
-    if (e.target.closest("#btn-clear-file")) return;
-    dom.fileInput.click();
-  });
-  dom.dropZone.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      dom.fileInput.click();
-    }
-  });
-  dom.fileInput.addEventListener("change", () => {
-    setSelectedFile(dom.fileInput.files?.[0] || null);
-  });
-  dom.btnClearFile.addEventListener("click", (e) => {
-    e.stopPropagation();
-    setSelectedFile(null);
-  });
-  ["dragenter", "dragover"].forEach((evt) => {
-    dom.dropZone.addEventListener(evt, (e) => {
-      e.preventDefault();
-      dom.dropZone.classList.add("is-dragover");
-    });
-  });
-  ["dragleave", "drop"].forEach((evt) => {
-    dom.dropZone.addEventListener(evt, (e) => {
-      e.preventDefault();
-      dom.dropZone.classList.remove("is-dragover");
-    });
-  });
-  dom.dropZone.addEventListener("drop", (e) => {
-    const file = e.dataTransfer?.files?.[0];
-    if (file) setSelectedFile(file);
-  });
-  dom.btnSendFile.addEventListener("click", sendSelectedFile);
-  dom.btnRefreshInbox.addEventListener("click", () => {
-    fetchFileTargets();
-    fetchFileInbox(true);
-  });
-
-  // Ping Settings & Scheduler
+  // Ping Settings
   function savePingPrefs() {
-    try {
-      localStorage.setItem(PING_PREFS_KEY, JSON.stringify(state.pingPrefs));
-    } catch {
-      // ignore storage errors
-    }
+    try { localStorage.setItem(PING_PREFS_KEY, JSON.stringify(state.pingPrefs)); } catch { /* ignore */ }
   }
 
   function renderPingPrefs() {
     const p = state.pingPrefs;
     dom.pingStrategySummary.textContent = formatPingSummary(p);
-    dom.pingModeBtns.forEach((btn) => {
-      btn.classList.toggle("is-active", btn.dataset.pingMode === p.mode);
-    });
+    dom.pingModeBtns.forEach((btn) => btn.classList.toggle("is-active", btn.dataset.pingMode === p.mode));
     dom.pingIntervalSection.hidden = p.mode === "manual";
     dom.pingIntervalValue.value = String(p.value);
     dom.pingIntervalUnit.value = p.unit;
-    const currentKey = `${p.value}:${p.unit}`;
-    dom.presetChips.forEach((chip) => {
-      chip.classList.toggle("is-active", chip.dataset.preset === currentKey);
-    });
+    const key = `${p.value}:${p.unit}`;
+    dom.presetChips.forEach((chip) => chip.classList.toggle("is-active", chip.dataset.preset === key));
   }
 
   function resetPingTimer() {
     clearInterval(state.pingTimer);
     state.pingTimer = 0;
     if (state.pingPrefs.mode !== "auto") return;
-    const intervalMs = pingPrefsIntervalMs(state.pingPrefs);
     state.pingTimer = setInterval(() => {
-      if (!document.hidden) triggerPingAll(true);
-    }, intervalMs);
+      if (!document.hidden && state.caps.ping) triggerPingAll(true);
+    }, pingPrefsIntervalMs(state.pingPrefs));
   }
 
-  dom.pingModeBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.pingPrefs.mode = btn.dataset.pingMode === "manual" ? "manual" : "auto";
-      savePingPrefs();
-      renderPingPrefs();
-      resetPingTimer();
-    });
-  });
-
-  function applyCustomInterval() {
-    const val = Math.max(1, Math.min(999, Math.floor(Number(dom.pingIntervalValue.value) || 60)));
-    state.pingPrefs.value = val;
-    state.pingPrefs.unit = dom.pingIntervalUnit.value;
-    savePingPrefs();
-    renderPingPrefs();
-    resetPingTimer();
-  }
-
-  dom.pingIntervalValue.addEventListener("change", applyCustomInterval);
-  dom.pingIntervalUnit.addEventListener("change", applyCustomInterval);
-
-  dom.presetChips.forEach((chip) => {
-    chip.addEventListener("click", () => {
-      const [v, u] = chip.dataset.preset.split(":");
-      state.pingPrefs.mode = "auto";
-      state.pingPrefs.value = Number(v);
-      state.pingPrefs.unit = u;
-      savePingPrefs();
-      renderPingPrefs();
-      resetPingTimer();
-    });
-  });
-
-  // Custom ACL STUN / DERP Nodes (rendered on both Devices and Settings)
+  // Custom ACL STUN
   function stunStatusHTML(n) {
     if (n.status === "probing") return `<span class="lat-idle">探测中</span>`;
     if (n.status === "timeout") return `<span class="lat-timeout">超时</span>`;
@@ -1004,56 +946,67 @@
 
   function renderSTUNInto(countEl, listEl) {
     countEl.textContent = String(state.stunNodes.length);
-    if (!state.stunNodes.length) {
-      listEl.innerHTML = `<div class="empty-state" style="padding:22px 16px">未检测到 ACL 自定义 STUN / DERP 服务器</div>`;
+    if (!state.caps.stun) {
+      listEl.innerHTML = `<div class="empty-state" style="padding:20px 16px">Cloud API 模式不支持读取与探测自定义 STUN</div>`;
       return;
     }
-    listEl.innerHTML = state.stunNodes
-      .map((n) => {
-        const tag = n.stunOnly ? "STUNOnly" : "DERP+STUN";
-        const regionLabel = n.regionName || n.regionCode || `Region ${n.regionId}`;
-        return `
-          <div class="inbox-row" role="listitem">
-            <span class="inbox-file-icon stun-icon">${window.TSIcons.ui.server}</span>
-            <div class="inbox-info">
-              <div class="row-title-line">
-                <span class="inbox-name privacy-target">${esc(regionLabel)}</span>
-                <span class="stun-badge">${esc(tag)}</span>
-              </div>
-              <div class="inbox-meta tabular privacy-target">${esc(n.hostName)}:${esc(n.port)} · #${esc(n.regionId)}</div>
-            </div>
-            <div class="inbox-actions">
-              ${stunStatusHTML(n)}
-            </div>
-          </div>`;
-      })
-      .join("");
+    if (!state.stunNodes.length) {
+      listEl.innerHTML = `<div class="empty-state" style="padding:20px 16px">未检测到 ACL 自定义 STUN / DERP 服务器</div>`;
+      return;
+    }
+    listEl.innerHTML = state.stunNodes.map((n) => `
+      <div class="inbox-row" role="listitem">
+        <span class="inbox-file-icon stun-icon">${window.TSIcons.ui.server}</span>
+        <div class="inbox-info">
+          <div class="row-title-line">
+            <span class="inbox-name privacy-target">${esc(n.regionName || n.regionCode || `Region ${n.regionId}`)}</span>
+            <span class="stun-badge">${esc(n.stunOnly ? "STUNOnly" : "DERP+STUN")}</span>
+          </div>
+          <div class="inbox-meta tabular privacy-target">${esc(n.hostName)}:${esc(n.port)} · #${esc(n.regionId)}</div>
+        </div>
+        <div class="inbox-actions">${stunStatusHTML(n)}</div>
+      </div>`).join("");
+  }
+
+  function renderOverviewSTUNStrip() {
+    if (!state.caps.stun) {
+      dom.overviewStunItems.innerHTML = `<span class="stun-strip-empty">Cloud API 模式不可用</span>`;
+      return;
+    }
+    if (!state.stunNodes.length) {
+      dom.overviewStunItems.innerHTML = `<span class="stun-strip-empty">未配置自定义节点</span>`;
+      return;
+    }
+    dom.overviewStunItems.innerHTML = state.stunNodes.slice(0, 3).map((n) => {
+      const val = n.status === "ok" && typeof n.latencyMs === "number"
+        ? `${n.latencyMs < 10 ? n.latencyMs.toFixed(1) : Math.round(n.latencyMs)} ms`
+        : n.status === "timeout" ? "超时" : "--";
+      const cls = n.status === "timeout" ? "is-warn" : "";
+      return `<span class="stun-mini-pill"><span class="privacy-target">${esc(n.regionCode || n.regionName)}</span><span class="stun-mini-ms ${cls}">${esc(val)}</span></span>`;
+    }).join("");
   }
 
   function renderSTUN() {
     renderSTUNInto(dom.devicesStunCount, dom.devicesStunList);
     renderSTUNInto(dom.settingsStunCount, dom.settingsStunList);
+    renderOverviewSTUNStrip();
   }
 
   async function fetchSTUN() {
+    if (!state.caps.stun) { renderSTUN(); return; }
     try {
       const res = await fetch("/api/stun", { cache: "no-store" });
       if (!res.ok) return;
       const payload = await res.json();
       state.stunNodes = payload.nodes || [];
       renderSTUN();
-    } catch {
-      // ignore transient errors
-    }
+    } catch { /* ignore */ }
   }
 
   async function probeSTUN(silent = false) {
-    if (state.stunProbing) return;
+    if (state.stunProbing || !state.caps.stun) return;
     state.stunProbing = true;
-    dom.stunProbeBtns.forEach((b) => {
-      b.disabled = true;
-      b.classList.add("is-spinning");
-    });
+    dom.stunProbeBtns.forEach((b) => { b.disabled = true; b.classList.add("is-spinning"); });
     try {
       const res = await fetch("/api/stun/probe", { method: "POST" });
       const payload = await res.json();
@@ -1065,93 +1018,120 @@
       if (!silent) showToast(err.message || "STUN 探测失败");
     } finally {
       state.stunProbing = false;
-      dom.stunProbeBtns.forEach((b) => {
-        b.disabled = false;
-        b.classList.remove("is-spinning");
-      });
+      dom.stunProbeBtns.forEach((b) => { b.disabled = !state.caps.stun; b.classList.remove("is-spinning"); });
     }
   }
 
+  // Event Bindings
+  dom.navBtns.forEach((btn) => btn.addEventListener("click", () => setView(btn.dataset.view)));
+  dom.heroOnlineBtn.addEventListener("click", () => setView("devices"));
+  dom.btnSeeAllDevices.addEventListener("click", () => setView("devices"));
+  dom.heroIpCopy.addEventListener("click", () => { if (state.data?.self?.ip) copyText(state.data.self.ip, "本机 IP", dom.heroIpCopy); });
+  dom.heroDns.addEventListener("click", () => { if (state.data?.self?.dnsName) copyText(state.data.self.dnsName, "本机 MagicDNS", dom.heroDns); });
+
+  dom.btnPrivacy.addEventListener("click", () => {
+    state.privacy = !state.privacy;
+    dom.shell.classList.toggle("privacy-mode", state.privacy);
+    dom.btnPrivacy.classList.toggle("is-active", state.privacy);
+    dom.btnPrivacy.setAttribute("aria-pressed", String(state.privacy));
+    dom.btnPrivacy.innerHTML = state.privacy ? window.TSIcons.ui["eye-off"] : window.TSIcons.ui.eye;
+    topo.setPrivacy(state.privacy);
+  });
+
+  dom.btnRefresh.addEventListener("click", () => {
+    fetchDashboard(true);
+    if (state.view === "logs") fetchLogs(true);
+  });
+
+  dom.deviceSearch.addEventListener("input", (e) => {
+    state.search = e.target.value;
+    if (state.data) renderDevices(state.data);
+  });
+
+  dom.btnPingAll.addEventListener("click", () => triggerPingAll(false));
+  dom.btnTopoPing.addEventListener("click", () => triggerPingAll(false));
+  dom.btnSettingsPingNow.addEventListener("click", () => triggerPingAll(false));
+  dom.btnTopoZoomIn.addEventListener("click", () => topo.zoomBy(1.2));
+  dom.btnTopoZoomOut.addEventListener("click", () => topo.zoomBy(0.82));
+  dom.btnTopoReset.addEventListener("click", () => topo.resetView());
+
+  dom.dropZone.addEventListener("click", (e) => { if (!e.target.closest("#btn-clear-file")) dom.fileInput.click(); });
+  dom.dropZone.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); dom.fileInput.click(); } });
+  dom.fileInput.addEventListener("change", () => setSelectedFile(dom.fileInput.files?.[0] || null));
+  dom.btnClearFile.addEventListener("click", (e) => { e.stopPropagation(); setSelectedFile(null); });
+  ["dragenter", "dragover"].forEach((evt) => dom.dropZone.addEventListener(evt, (e) => { e.preventDefault(); dom.dropZone.classList.add("is-dragover"); }));
+  ["dragleave", "drop"].forEach((evt) => dom.dropZone.addEventListener(evt, (e) => { e.preventDefault(); dom.dropZone.classList.remove("is-dragover"); }));
+  dom.dropZone.addEventListener("drop", (e) => { const f = e.dataTransfer?.files?.[0]; if (f) setSelectedFile(f); });
+  dom.btnSendFile.addEventListener("click", sendSelectedFile);
+  dom.btnRefreshInbox.addEventListener("click", () => { fetchFileTargets(); fetchFileInbox(true); });
+
+  dom.pingModeBtns.forEach((btn) => btn.addEventListener("click", () => {
+    state.pingPrefs.mode = btn.dataset.pingMode === "manual" ? "manual" : "auto";
+    savePingPrefs(); renderPingPrefs(); resetPingTimer();
+  }));
+  const applyInterval = () => {
+    state.pingPrefs.value = Math.max(1, Math.min(999, Math.floor(Number(dom.pingIntervalValue.value) || 60)));
+    state.pingPrefs.unit = dom.pingIntervalUnit.value;
+    savePingPrefs(); renderPingPrefs(); resetPingTimer();
+  };
+  dom.pingIntervalValue.addEventListener("change", applyInterval);
+  dom.pingIntervalUnit.addEventListener("change", applyInterval);
+  dom.presetChips.forEach((chip) => chip.addEventListener("click", () => {
+    const [v, u] = chip.dataset.preset.split(":");
+    state.pingPrefs.mode = "auto"; state.pingPrefs.value = Number(v); state.pingPrefs.unit = u;
+    savePingPrefs(); renderPingPrefs(); resetPingTimer();
+  }));
   dom.stunProbeBtns.forEach((b) => b.addEventListener("click", () => probeSTUN(false)));
 
-  // 3-State Theme Switcher (system / light / dark)
+  dom.popoverClose.addEventListener("click", closePopover);
+  dom.popover.addEventListener("click", (e) => { if (e.target === dom.popover) closePopover(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && dom.popover.dataset.open === "true") closePopover(); });
+
+  // Theme Switcher
   const THEME_PREFS_KEY = "ts_dash_theme";
   const themeBtns = Array.from(document.querySelectorAll("[data-theme-pref]"));
   const metaThemeColor = document.getElementById("meta-theme-color");
   const systemDarkMQ = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
-
   function loadThemePref() {
-    try {
-      const v = localStorage.getItem(THEME_PREFS_KEY);
-      if (v === "light" || v === "dark" || v === "system") return v;
-    } catch {
-      // ignore
-    }
+    try { const v = localStorage.getItem(THEME_PREFS_KEY); if (v === "light" || v === "dark" || v === "system") return v; } catch { /* ignore */ }
     return "system";
   }
-
   function applyTheme(pref) {
     const isDark = pref === "dark" || (pref === "system" && Boolean(systemDarkMQ?.matches));
-    const resolved = isDark ? "dark" : "light";
-    document.documentElement.dataset.theme = resolved;
-    if (metaThemeColor) {
-      metaThemeColor.setAttribute("content", isDark ? "#0b0f17" : "#f6f7f9");
-    }
-    themeBtns.forEach((btn) => {
-      const active = btn.dataset.themePref === pref;
-      btn.classList.toggle("is-active", active);
-      btn.setAttribute("aria-pressed", String(active));
-    });
+    document.documentElement.dataset.theme = isDark ? "dark" : "light";
+    if (metaThemeColor) metaThemeColor.setAttribute("content", isDark ? "#090c10" : "#f4f5f7");
+    themeBtns.forEach((b) => { const a = b.dataset.themePref === pref; b.classList.toggle("is-active", a); b.setAttribute("aria-pressed", String(a)); });
   }
-
   let currentThemePref = loadThemePref();
   applyTheme(currentThemePref);
+  themeBtns.forEach((btn) => btn.addEventListener("click", () => {
+    currentThemePref = btn.dataset.themePref || "system";
+    try { localStorage.setItem(THEME_PREFS_KEY, currentThemePref); } catch { /* ignore */ }
+    applyTheme(currentThemePref);
+  }));
+  if (systemDarkMQ?.addEventListener) systemDarkMQ.addEventListener("change", () => { if (currentThemePref === "system") applyTheme("system"); });
 
-  themeBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      currentThemePref = btn.dataset.themePref || "system";
-      try {
-        localStorage.setItem(THEME_PREFS_KEY, currentThemePref);
-      } catch {
-        // ignore
-      }
-      applyTheme(currentThemePref);
-    });
-  });
-
-  if (systemDarkMQ?.addEventListener) {
-    systemDarkMQ.addEventListener("change", () => {
-      if (currentThemePref === "system") applyTheme("system");
-    });
-  }
-
-  // Initial route from hash
+  // Init
   const initialHash = location.hash.replace("#", "");
-  if (initialHash === "devices" || initialHash === "topology" || initialHash === "files" || initialHash === "settings") {
-    setView(initialHash);
-  }
-
+  if (dom.views[initialHash]) setView(initialHash);
   renderPingPrefs();
   resetPingTimer();
 
-  // First fetch + 2s polling (status/traffic only; pings follow user settings)
   fetchDashboard(false).then(() => {
-    if (state.pingPrefs.mode === "auto") {
-      triggerPingAll(true);
+    if (state.caps.ping && state.pingPrefs.mode === "auto") triggerPingAll(true);
+    if (state.caps.stun) {
+      fetchSTUN().then(() => { if (state.stunNodes.length && state.pingPrefs.mode === "auto") probeSTUN(true); });
+    } else {
+      renderSTUN();
     }
+    if (state.caps.taildrop) fetchFileInbox(false);
+    fetchLogs(false);
   });
-  fetchSTUN().then(() => {
-    if (state.stunNodes.length > 0 && state.pingPrefs.mode === "auto") {
-      probeSTUN(true);
-    }
-  });
-  fetchFileInbox(false);
+
   state.pollTimer = setInterval(() => {
-    if (!document.hidden) {
-      fetchDashboard(false);
-      if (state.view === "files") {
-        fetchFileInbox(false);
-      }
-    }
+    if (document.hidden) return;
+    fetchDashboard(false);
+    if (state.view === "files" && state.caps.taildrop) fetchFileInbox(false);
+    if (state.view === "logs") fetchLogs(false);
   }, POLL_INTERVAL_MS);
 })();

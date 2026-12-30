@@ -1,21 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#1d4ed8"/>
-      <stop offset="100%" stop-color="#0284c7"/>
+    <linearGradient id="tm-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f766e"/>
+      <stop offset="100%" stop-color="#14b8a6"/>
     </linearGradient>
   </defs>
-  <rect width="64" height="64" rx="16" fill="url(#bg)"/>
-  <!-- Tailscale-inspired 3x3 mesh node grid -->
-  <circle cx="18" cy="18" r="5" fill="rgba(255,255,255,0.34)"/>
-  <circle cx="32" cy="18" r="5" fill="rgba(255,255,255,0.34)"/>
-  <circle cx="46" cy="18" r="5" fill="rgba(255,255,255,0.34)"/>
-
-  <circle cx="18" cy="32" r="5" fill="#ffffff"/>
-  <circle cx="32" cy="32" r="5" fill="#ffffff"/>
-  <circle cx="46" cy="32" r="5" fill="#ffffff"/>
-
-  <circle cx="18" cy="46" r="5" fill="rgba(255,255,255,0.34)"/>
-  <circle cx="32" cy="46" r="5" fill="#ffffff"/>
-  <circle cx="46" cy="46" r="5" fill="rgba(255,255,255,0.34)"/>
+  <rect width="64" height="64" rx="16" fill="url(#tm-bg)"/>
+  <circle cx="18" cy="18" r="4.5" fill="rgba(255,255,255,0.34)"/>
+  <circle cx="32" cy="18" r="4.5" fill="rgba(255,255,255,0.34)"/>
+  <circle cx="46" cy="18" r="4.5" fill="rgba(255,255,255,0.34)"/>
+  <circle cx="18" cy="32" r="4.5" fill="#ffffff"/>
+  <circle cx="32" cy="32" r="4.5" fill="#ffffff"/>
+  <circle cx="46" cy="32" r="4.5" fill="#ffffff"/>
+  <circle cx="18" cy="46" r="4.5" fill="rgba(255,255,255,0.34)"/>
+  <circle cx="32" cy="46" r="4.5" fill="#ffffff"/>
+  <circle cx="46" cy="46" r="4.5" fill="rgba(255,255,255,0.34)"/>
 </svg>

@@ -22,7 +22,12 @@ services:
       - "127.0.0.1:5253:5253"
     environment:
       LISTEN_ADDR: ":5253"
+      # 模式 1（默认）：挂载本机 tailscaled.sock，完整支持实时速率、测速、STUN 与 Taildrop
       TS_SOCKET: "/var/run/tailscale/tailscaled.sock"
+      # 模式 2（可选）：不挂载 socket，改用 Tailscale 云端只读 API Key
+      # TS_API_KEY: "tskey-api-..."
+      # TS_TAILNET: "-"
+      # TS_SELF_HOSTNAME: "synology-nas"
       # 单文件上传大小上限（字节），默认 2 GiB
       MAX_UPLOAD_BYTES: "2147483648"
       # 可选：启用「保存到 NAS 共享目录」按钮（默认留空关闭）

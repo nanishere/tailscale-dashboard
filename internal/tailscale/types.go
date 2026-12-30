@@ -2,9 +2,13 @@ package tailscale
 
 import (
 	"context"
+	"errors"
 	"io"
 	"time"
 )
+
+// ErrLocalOnly is returned when an operation requires a local tailscaled Unix socket.
+var ErrLocalOnly = errors.New("operation requires local tailscaled socket")
 
 // Client is a local tailscaled client supporting read-only status/ping plus Taildrop file transfer.
 type Client interface {
@@ -66,6 +70,7 @@ type WaitingFile struct {
 type StatusResponse struct {
 	Version        string                `json:"Version"`
 	BackendState   string                `json:"BackendState"`
+	Health         []string              `json:"Health,omitempty"`
 	Self           PeerStatus            `json:"Self"`
 	Peer           map[string]PeerStatus `json:"Peer"`
 	CurrentTailnet *TailnetInfo          `json:"CurrentTailnet,omitempty"`

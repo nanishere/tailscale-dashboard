@@ -100,7 +100,8 @@ func TestAggregatorRatesAndPingCaching(t *testing.T) {
 		},
 	}
 
-	agg := NewAggregator(fc, "test")
+	events := NewEventLog(20)
+	agg := NewAggregator(fc, "test", Capabilities{LiveTraffic: true, Ping: true, Taildrop: true, STUN: true}, events)
 
 	// First fetch must NOT trigger automatic background pings anymore.
 	v1, err := agg.GetDashboard(context.Background())

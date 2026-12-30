@@ -24,32 +24,59 @@ func main() {
 	socketPath := envOrDefault("TS_SOCKET", "/var/run/tailscale/tailscaled.sock")
 	mockEnabled := isTruthy(os.Getenv("TS_MOCK"))
 	mockFile := strings.TrimSpace(os.Getenv("TS_MOCK_FILE"))
+	apiKey := strings.TrimSpace(os.Getenv("TS_API_KEY"))
+	tailnet := envOrDefault("TS_TAILNET", "-")
+	selfHint := strings.TrimSpace(os.Getenv("TS_SELF_HOSTNAME"))
+
+	events := service.NewEventLog(200)
 
 	var (
-		client tailscale.Client
-		mode   string
+		client  tailscale.Client
+		mode    string
+		caps    service.Capabilities
+		fileSvc *service.FileService
+		stunSvc *service.STUNService
 	)
 
-	if mockEnabled || mockFile != "" {
+	switch {
+	case mockEnabled || mockFile != "":
 		mc, err := tailscale.NewMockClient(mockFile, mock.SampleStatusJSON)
 		if err != nil {
 			log.Fatalf("failed to load mock status: %v", err)
 		}
 		client = mc
 		mode = "mock"
-		log.Printf("tailscale-dashboard starting in mock mode on %s", listenAddr)
-	} else {
+		caps = service.Capabilities{LiveTraffic: true, Ping: true, Taildrop: true, STUN: true}
+		events.Add("info", "system", "演示模式已启动（内置脱敏数据）")
+		events.Add("info", "network", "macbook-pro 已连接（直连 192.168.31.104:41641）")
+		events.Add("info", "network", "hk-vps-relay 通过 DERP · hkg 建立中继链路")
+		events.Add("warn", "health", "示例告警：pixel-phone 已超过 3 小时未上报心跳")
+		events.Add("info", "stun", "已从 ACL derpMap 发现 2 个自定义 STUN 节点")
+		log.Printf("tailmesh starting in mock mode on %s", listenAddr)
+	case apiKey != "":
+		client = tailscale.NewCloudAPIClient(apiKey, tailnet, selfHint, "")
+		mode = "cloud"
+		caps = service.Capabilities{LiveTraffic: false, Ping: false, Taildrop: false, STUN: false}
+		events.Add("info", "system", "云端 API 模式已启动（只读设备视图，已禁用本地 Socket 专属能力）")
+		log.Printf("tailmesh starting in cloud API mode on %s", listenAddr)
+	default:
 		client = tailscale.NewLocalAPIClient(socketPath)
 		mode = "live"
-		log.Printf("tailscale-dashboard starting in read-only live mode on %s", listenAddr)
+		caps = service.Capabilities{LiveTraffic: true, Ping: true, Taildrop: true, STUN: true}
+		events.Add("info", "system", "本机 Socket 模式已启动")
+		log.Printf("tailmesh starting in local socket mode on %s", listenAddr)
 	}
 
-	agg := service.NewAggregator(client, mode)
-	maxUploadBytes := envInt64OrDefault("MAX_UPLOAD_BYTES", service.DefaultMaxUploadBytes)
-	saveDir := strings.TrimSpace(os.Getenv("TAILDROP_SAVE_DIR"))
-	fileSvc := service.NewFileService(client, maxUploadBytes, saveDir)
-	stunSvc := service.NewSTUNService(client, mode == "mock")
-	handler := httpapi.NewServer(agg, fileSvc, stunSvc, web.FS())
+	agg := service.NewAggregator(client, mode, caps, events)
+	if caps.Taildrop {
+		maxUploadBytes := envInt64OrDefault("MAX_UPLOAD_BYTES", service.DefaultMaxUploadBytes)
+		saveDir := strings.TrimSpace(os.Getenv("TAILDROP_SAVE_DIR"))
+		fileSvc = service.NewFileService(client, maxUploadBytes, saveDir, events)
+	}
+	if caps.STUN {
+		stunSvc = service.NewSTUNService(client, mode == "mock", events)
+	}
+	handler := httpapi.NewServer(agg, fileSvc, stunSvc, events, web.FS())
 
 	srv := &http.Server{
 		Addr:              listenAddr,
