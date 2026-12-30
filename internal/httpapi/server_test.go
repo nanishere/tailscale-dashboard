@@ -20,10 +20,11 @@ func TestDashboardAndSecurityHeaders(t *testing.T) {
 	}
 	agg := service.NewAggregator(mc, "mock")
 	files := service.NewFileService(mc, service.DefaultMaxUploadBytes, "")
+	stun := service.NewSTUNService(mc, true)
 	staticFS := fstest.MapFS{
 		"index.html": &fstest.MapFile{Data: []byte("<!doctype html><title>test</title>")},
 	}
-	srv := NewServer(agg, files, staticFS)
+	srv := NewServer(agg, files, stun, staticFS)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/dashboard", nil)
 	rec := httptest.NewRecorder()

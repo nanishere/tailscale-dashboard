@@ -473,7 +473,11 @@
           ? "离线"
           : typeof p.latencyMs === "number"
           ? `${Math.round(p.latencyMs * 10) / 10} ms`
-          : "测速中";
+          : p.pingStatus === "pinging"
+          ? "测速中"
+          : p.pingStatus === "timeout"
+          ? "超时"
+          : "--";
 
         ctx.font = '500 11.5px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
         const nameW = ctx.measureText(nameText).width;
@@ -594,7 +598,13 @@
         if (!hit.raw.online) {
           detail = "离线";
         } else {
-          const lat = typeof hit.raw.latencyMs === "number" ? `${hit.raw.latencyMs.toFixed(1)} ms` : "测速中";
+          const lat = typeof hit.raw.latencyMs === "number"
+            ? `${hit.raw.latencyMs.toFixed(1)} ms`
+            : hit.raw.pingStatus === "pinging"
+            ? "测速中"
+            : hit.raw.pingStatus === "timeout"
+            ? "超时"
+            : "未测";
           detail = `${hit.raw.via} · ${lat}`;
         }
       }

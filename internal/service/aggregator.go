@@ -80,6 +80,7 @@ type PeerView struct {
 	RxBytes        int64      `json:"rxBytes"`
 	TxBytes        int64      `json:"txBytes"`
 	LatencyMs      *float64   `json:"latencyMs,omitempty"`
+	PingStatus     string     `json:"pingStatus"` // "idle" | "pinging" | "ok" | "timeout"
 	PingCheckedAt  *time.Time `json:"pingCheckedAt,omitempty"`
 	LastSeen       *time.Time `json:"lastSeen,omitempty"`
 	ExitNodeOption bool       `json:"exitNodeOption"`
@@ -123,18 +124,15 @@ func NewAggregator(client tailscale.Client, mode string) *Aggregator {
 	}
 }
 
-// GetDashboard returns the current sanitized snapshot immediately and schedules
-// background ping refreshes for any online peers whose cache has expired.
+// GetDashboard returns the current sanitized snapshot immediately without triggering pings.
+// Ping refreshes are driven explicitly by TriggerPingAll (manual button or user-configured interval).
 func (a *Aggregator) GetDashboard(ctx context.Context) (*DashboardView, error) {
 	status, err := a.client.Status(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	view, staleIPs := a.buildView(status)
-	if len(staleIPs) > 0 {
-		a.schedulePings(staleIPs, false)
-	}
+	view, _ := a.buildView(status)
 	return view, nil
 }
 
@@ -195,13 +193,22 @@ func (a *Aggregator) buildView(status *tailscale.StatusResponse) (*DashboardView
 
 		var latencyMs *float64
 		var checkedAt *time.Time
+		pingStatus := "idle"
 
 		if p.Online {
 			onlinePeers++
 			if ip != "" {
+				isInFlight := a.inFlight[ip]
 				entry, exists := a.pingCache[ip]
 				if !exists || time.Since(entry.checkedAt) >= pingCacheTTL {
 					staleIPs = append(staleIPs, ip)
+				}
+				if isInFlight {
+					pingStatus = "pinging"
+				} else if exists && entry.ok {
+					pingStatus = "ok"
+				} else if exists && !entry.ok {
+					pingStatus = "timeout"
 				}
 				if exists && entry.ok {
 					ms := math.Round(entry.latencyMs*10) / 10
@@ -214,6 +221,9 @@ func (a *Aggregator) buildView(status *tailscale.StatusResponse) (*DashboardView
 					if entry.via != "" {
 						via = entry.via
 					}
+				} else if exists {
+					t := entry.checkedAt
+					checkedAt = &t
 				}
 			}
 			if connType == "direct" {
@@ -246,6 +256,7 @@ func (a *Aggregator) buildView(status *tailscale.StatusResponse) (*DashboardView
 			RxBytes:        p.RxBytes,
 			TxBytes:        p.TxBytes,
 			LatencyMs:      latencyMs,
+			PingStatus:     pingStatus,
 			PingCheckedAt:  checkedAt,
 			LastSeen:       lastSeen,
 			ExitNodeOption: p.ExitNodeOption,
@@ -400,13 +411,8 @@ func (a *Aggregator) schedulePings(ips []string, force bool) <-chan struct{} {
 						entry.via = "DERP"
 					}
 				} else {
-					a.pingMu.Lock()
-					prev, hasPrev := a.pingCache[peerIP]
-					a.pingMu.Unlock()
-					if hasPrev && prev.ok {
-						entry = prev
-						entry.checkedAt = time.Now().UTC()
-					}
+					// Record explicit timeout so the UI stops showing "测速中".
+					entry.ok = false
 				}
 
 				a.pingMu.Lock()

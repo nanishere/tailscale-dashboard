@@ -294,6 +294,32 @@ func (c *LocalAPIClient) DeleteWaitingFile(ctx context.Context, name string) err
 	return nil
 }
 
+// DERPMap calls read-only GET /localapi/v0/derpmap to discover custom ACL STUN/DERP regions.
+func (c *LocalAPIClient) DERPMap(ctx context.Context) (*DERPMapResponse, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+localAPIHost+"/localapi/v0/derpmap", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Host = localAPIHost
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, errors.New("tailscaled derpmap unavailable")
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("tailscaled derpmap returned HTTP %d", resp.StatusCode)
+	}
+
+	var dm DERPMapResponse
+	dec := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize))
+	if err := dec.Decode(&dm); err != nil {
+		return nil, errors.New("failed to decode derpmap")
+	}
+	return &dm, nil
+}
+
 func firstPrefixIPv4(addrs []string) string {
 	for _, raw := range addrs {
 		s := strings.TrimSpace(raw)

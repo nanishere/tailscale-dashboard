@@ -10,20 +10,22 @@ import (
 	"tailscale-dashboard/internal/service"
 )
 
-// Server exposes the dashboard read-only API, optional Taildrop file endpoints, and embedded SPA assets.
+// Server exposes the dashboard read-only API, optional Taildrop file endpoints, STUN endpoints, and embedded SPA assets.
 type Server struct {
 	agg     *service.Aggregator
 	files   *service.FileService
+	stun    *service.STUNService
 	static  http.Handler
 	mux     *http.ServeMux
 	webRoot fs.FS
 }
 
 // NewServer constructs an HTTP server handler with security headers and static asset fallback.
-func NewServer(agg *service.Aggregator, files *service.FileService, webRoot fs.FS) *Server {
+func NewServer(agg *service.Aggregator, files *service.FileService, stun *service.STUNService, webRoot fs.FS) *Server {
 	s := &Server{
 		agg:     agg,
 		files:   files,
+		stun:    stun,
 		static:  http.FileServer(http.FS(webRoot)),
 		mux:     http.NewServeMux(),
 		webRoot: webRoot,
@@ -32,6 +34,11 @@ func NewServer(agg *service.Aggregator, files *service.FileService, webRoot fs.F
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.mux.HandleFunc("GET /api/dashboard", s.handleDashboard)
 	s.mux.HandleFunc("POST /api/ping", s.handlePingAll)
+
+	if stun != nil {
+		s.mux.HandleFunc("GET /api/stun", s.handleSTUNList)
+		s.mux.HandleFunc("POST /api/stun/probe", s.handleSTUNProbe)
+	}
 
 	if files != nil {
 		s.mux.HandleFunc("GET /api/files/targets", s.handleFileTargets)
@@ -75,6 +82,30 @@ func (s *Server) handlePingAll(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
 			"error": "测速暂不可用，请确认 tailscaled 正在运行。",
+		})
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, view)
+}
+
+func (s *Server) handleSTUNList(w http.ResponseWriter, r *http.Request) {
+	view, err := s.stun.GetNodes(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"error": "无法读取 ACL 自定义 STUN/DERP 列表。",
+		})
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, view)
+}
+
+func (s *Server) handleSTUNProbe(w http.ResponseWriter, r *http.Request) {
+	view, err := s.stun.ProbeAll(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"error": "STUN 探测失败，请确认 tailscaled 正在运行。",
 		})
 		return
 	}

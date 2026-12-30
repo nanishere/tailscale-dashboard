@@ -1,5 +1,35 @@
 (() => {
   const POLL_INTERVAL_MS = 2000;
+  const PING_PREFS_KEY = "ts_dash_ping_prefs";
+  const MIN_PING_INTERVAL_SEC = 10;
+
+  function loadPingPrefs() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(PING_PREFS_KEY) || "{}");
+      const mode = raw.mode === "manual" ? "manual" : "auto";
+      const unit = raw.unit === "m" || raw.unit === "h" ? raw.unit : "s";
+      const value = Math.max(1, Math.min(999, Math.floor(Number(raw.value) || 60)));
+      return { mode, value, unit };
+    } catch {
+      return { mode: "auto", value: 60, unit: "s" };
+    }
+  }
+
+  function pingPrefsIntervalMs(prefs) {
+    const mult = prefs.unit === "h" ? 3600 : prefs.unit === "m" ? 60 : 1;
+    const sec = Math.max(MIN_PING_INTERVAL_SEC, prefs.value * mult);
+    return sec * 1000;
+  }
+
+  function formatPingSummary(prefs) {
+    if (prefs.mode === "manual") return "仅手动测速";
+    const unitLabel = prefs.unit === "h" ? "小时" : prefs.unit === "m" ? "分钟" : "秒";
+    const sec = pingPrefsIntervalMs(prefs) / 1000;
+    if (sec === MIN_PING_INTERVAL_SEC && prefs.value * (prefs.unit === "h" ? 3600 : prefs.unit === "m" ? 60 : 1) < MIN_PING_INTERVAL_SEC) {
+      return "每 10 秒自动 (下限)";
+    }
+    return `每 ${prefs.value} ${unitLabel}自动`;
+  }
 
   const state = {
     view: "overview",
@@ -10,6 +40,10 @@
     pinging: false,
     toastTimer: 0,
     pollTimer: 0,
+    pingTimer: 0,
+    pingPrefs: loadPingPrefs(),
+    stunNodes: [],
+    stunProbing: false,
     selectedFile: null,
     selectedTargetId: "",
     targets: [],
@@ -27,6 +61,7 @@
       devices: document.getElementById("view-devices"),
       topology: document.getElementById("view-topology"),
       files: document.getElementById("view-files"),
+      settings: document.getElementById("view-settings"),
     },
     btnPrivacy: document.getElementById("btn-privacy"),
     btnRefresh: document.getElementById("btn-refresh"),
@@ -84,6 +119,18 @@
     inboxCount: document.getElementById("inbox-count"),
     inboxList: document.getElementById("inbox-list"),
     btnRefreshInbox: document.getElementById("btn-refresh-inbox"),
+    pingStrategySummary: document.getElementById("ping-strategy-summary"),
+    pingModeBtns: Array.from(document.querySelectorAll("[data-ping-mode]")),
+    pingIntervalSection: document.getElementById("ping-interval-section"),
+    pingIntervalValue: document.getElementById("ping-interval-value"),
+    pingIntervalUnit: document.getElementById("ping-interval-unit"),
+    presetChips: Array.from(document.querySelectorAll("[data-preset]")),
+    btnSettingsPingNow: document.getElementById("btn-settings-ping-now"),
+    stunProbeBtns: Array.from(document.querySelectorAll(".js-stun-probe")),
+    devicesStunCount: document.getElementById("devices-stun-count"),
+    devicesStunList: document.getElementById("devices-stun-list"),
+    settingsStunCount: document.getElementById("settings-stun-count"),
+    settingsStunList: document.getElementById("settings-stun-list"),
   };
 
   window.TSIcons.hydrateIcons(document);
@@ -148,11 +195,17 @@
     return { cls: "lat-slow", bars: 1, text };
   }
 
-  function signalHTML(ms) {
-    const info = latencyClassAndBars(ms);
-    if (typeof ms !== "number") {
-      return `<div class="latency-pill"><span class="lat-text">测速中</span></div>`;
+  function signalHTML(peer) {
+    if (peer.pingStatus === "pinging") {
+      return `<div class="latency-pill"><span class="lat-idle">测速中</span></div>`;
     }
+    if (peer.pingStatus === "timeout") {
+      return `<div class="latency-pill"><span class="lat-timeout">超时</span></div>`;
+    }
+    if (typeof peer.latencyMs !== "number") {
+      return `<div class="latency-pill"><span class="lat-idle">--</span></div>`;
+    }
+    const info = latencyClassAndBars(peer.latencyMs);
     return `
       <div class="latency-pill ${info.cls}">
         <span class="signal-bars" aria-hidden="true">
@@ -163,6 +216,16 @@
         <span class="lat-text tabular">${esc(info.text)}</span>
       </div>
     `;
+  }
+
+  function peerLatencyShort(peer) {
+    if (!peer.online) return "";
+    if (typeof peer.latencyMs === "number") {
+      return `${Math.round(peer.latencyMs * 10) / 10} ms`;
+    }
+    if (peer.pingStatus === "pinging") return "测速中";
+    if (peer.pingStatus === "timeout") return "超时";
+    return "--";
   }
 
   function showToast(msg) {
@@ -205,6 +268,9 @@
       fetchFileTargets();
       fetchFileInbox();
     }
+    if (next === "devices" || next === "settings") {
+      fetchSTUN();
+    }
     if (history.replaceState) {
       const hash = next === "overview" ? "" : `#${next}`;
       history.replaceState(null, "", `${location.pathname}${location.search}${hash}`);
@@ -232,7 +298,7 @@
       items.push({ label: "连接方式", val: meta.text });
       items.push({
         label: "延迟",
-        val: node.online && typeof node.latencyMs === "number" ? `${node.latencyMs.toFixed(1)} ms` : node.online ? "测速中" : "离线",
+        val: node.online ? (typeof node.latencyMs === "number" ? `${node.latencyMs.toFixed(1)} ms` : peerLatencyShort(node)) : "离线",
       });
       items.push({ label: "系统", val: node.os || "-" });
       items.push({ label: "DERP 区域", val: node.relay || "-" });
@@ -293,12 +359,7 @@
       .map((p) => {
         const osKind = window.TSIcons.osKind(p.os, false);
         const meta = connMeta(p.connectionType, p.via);
-        const latText =
-          p.online && typeof p.latencyMs === "number"
-            ? `${Math.round(p.latencyMs * 10) / 10} ms`
-            : p.online
-            ? "测速中"
-            : "";
+        const latText = peerLatencyShort(p);
         return `
           <button type="button" class="mini-card ${p.online ? "" : "is-offline"}" data-peer-id="${esc(p.id)}" role="listitem">
             <span class="os-badge os-${osKind}">${window.TSIcons.osSVG(osKind)}</span>
@@ -387,7 +448,7 @@
               <span class="row-ip privacy-target tabular">${esc(p.ip)}</span>
             </span>
             <span class="row-right">
-              ${p.online ? signalHTML(p.latencyMs) : `<span class="row-offline-label">离线</span>`}
+              ${p.online ? signalHTML(p) : `<span class="row-offline-label">离线</span>`}
               <button type="button" class="copy-icon-btn" data-copy="${esc(p.ip)}" aria-label="复制 ${esc(p.hostName)} IP" title="复制 IP">
                 ${window.TSIcons.ui.copy}
               </button>
@@ -451,9 +512,11 @@
     state.pinging = flag;
     dom.btnPingAll.disabled = flag;
     dom.btnTopoPing.disabled = flag;
+    dom.btnSettingsPingNow.disabled = flag;
     dom.pingAllLabel.textContent = flag ? "测速中..." : "全部测速";
     dom.btnPingAll.classList.toggle("is-spinning", flag);
     dom.btnTopoPing.classList.toggle("is-spinning", flag);
+    dom.btnSettingsPingNow.classList.toggle("is-spinning", flag);
   }
 
   async function fetchDashboard(manual = false) {
@@ -474,7 +537,7 @@
     }
   }
 
-  async function triggerPingAll() {
+  async function triggerPingAll(silent = false) {
     if (state.pinging) return;
     setPingingUI(true);
     try {
@@ -482,9 +545,9 @@
       const payload = await res.json();
       if (!res.ok) throw new Error(payload.error || "测速失败");
       renderAll(payload);
-      showToast("已完成在线设备测速");
+      if (!silent) showToast("已完成在线设备测速");
     } catch (err) {
-      showToast(err.message || "测速失败");
+      if (!silent) showToast(err.message || "测速失败");
     } finally {
       setPingingUI(false);
     }
@@ -516,8 +579,9 @@
     if (state.data) renderDevices(state.data);
   });
 
-  dom.btnPingAll.addEventListener("click", triggerPingAll);
-  dom.btnTopoPing.addEventListener("click", triggerPingAll);
+  dom.btnPingAll.addEventListener("click", () => triggerPingAll(false));
+  dom.btnTopoPing.addEventListener("click", () => triggerPingAll(false));
+  dom.btnSettingsPingNow.addEventListener("click", () => triggerPingAll(false));
   dom.btnTopoZoomIn.addEventListener("click", () => topo.zoomBy(1.2));
   dom.btnTopoZoomOut.addEventListener("click", () => topo.zoomBy(0.82));
   dom.btnTopoReset.addEventListener("click", () => topo.resetView());
@@ -794,14 +858,177 @@
     fetchFileInbox(true);
   });
 
+  // Ping Settings & Scheduler
+  function savePingPrefs() {
+    try {
+      localStorage.setItem(PING_PREFS_KEY, JSON.stringify(state.pingPrefs));
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function renderPingPrefs() {
+    const p = state.pingPrefs;
+    dom.pingStrategySummary.textContent = formatPingSummary(p);
+    dom.pingModeBtns.forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.pingMode === p.mode);
+    });
+    dom.pingIntervalSection.hidden = p.mode === "manual";
+    dom.pingIntervalValue.value = String(p.value);
+    dom.pingIntervalUnit.value = p.unit;
+    const currentKey = `${p.value}:${p.unit}`;
+    dom.presetChips.forEach((chip) => {
+      chip.classList.toggle("is-active", chip.dataset.preset === currentKey);
+    });
+  }
+
+  function resetPingTimer() {
+    clearInterval(state.pingTimer);
+    state.pingTimer = 0;
+    if (state.pingPrefs.mode !== "auto") return;
+    const intervalMs = pingPrefsIntervalMs(state.pingPrefs);
+    state.pingTimer = setInterval(() => {
+      if (!document.hidden) triggerPingAll(true);
+    }, intervalMs);
+  }
+
+  dom.pingModeBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.pingPrefs.mode = btn.dataset.pingMode === "manual" ? "manual" : "auto";
+      savePingPrefs();
+      renderPingPrefs();
+      resetPingTimer();
+    });
+  });
+
+  function applyCustomInterval() {
+    const val = Math.max(1, Math.min(999, Math.floor(Number(dom.pingIntervalValue.value) || 60)));
+    state.pingPrefs.value = val;
+    state.pingPrefs.unit = dom.pingIntervalUnit.value;
+    savePingPrefs();
+    renderPingPrefs();
+    resetPingTimer();
+  }
+
+  dom.pingIntervalValue.addEventListener("change", applyCustomInterval);
+  dom.pingIntervalUnit.addEventListener("change", applyCustomInterval);
+
+  dom.presetChips.forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const [v, u] = chip.dataset.preset.split(":");
+      state.pingPrefs.mode = "auto";
+      state.pingPrefs.value = Number(v);
+      state.pingPrefs.unit = u;
+      savePingPrefs();
+      renderPingPrefs();
+      resetPingTimer();
+    });
+  });
+
+  // Custom ACL STUN / DERP Nodes (rendered on both Devices and Settings)
+  function stunStatusHTML(n) {
+    if (n.status === "probing") return `<span class="lat-idle">探测中</span>`;
+    if (n.status === "timeout") return `<span class="lat-timeout">超时</span>`;
+    if (n.status === "ok" && typeof n.latencyMs === "number") {
+      const ms = n.latencyMs < 10 ? n.latencyMs.toFixed(1) : Math.round(n.latencyMs);
+      const cls = n.latencyMs <= 40 ? "lat-good" : n.latencyMs <= 100 ? "lat-mid" : "lat-slow";
+      return `<div class="latency-pill ${cls}"><span class="lat-text tabular">${esc(ms)} ms</span></div>`;
+    }
+    return `<span class="lat-idle">--</span>`;
+  }
+
+  function renderSTUNInto(countEl, listEl) {
+    countEl.textContent = String(state.stunNodes.length);
+    if (!state.stunNodes.length) {
+      listEl.innerHTML = `<div class="empty-state" style="padding:22px 16px">未检测到 ACL 自定义 STUN / DERP 服务器</div>`;
+      return;
+    }
+    listEl.innerHTML = state.stunNodes
+      .map((n) => {
+        const tag = n.stunOnly ? "STUNOnly" : "DERP+STUN";
+        const regionLabel = n.regionName || n.regionCode || `Region ${n.regionId}`;
+        return `
+          <div class="inbox-row" role="listitem">
+            <span class="inbox-file-icon stun-icon">${window.TSIcons.ui.server}</span>
+            <div class="inbox-info">
+              <div class="row-title-line">
+                <span class="inbox-name privacy-target">${esc(regionLabel)}</span>
+                <span class="stun-badge">${esc(tag)}</span>
+              </div>
+              <div class="inbox-meta tabular privacy-target">${esc(n.hostName)}:${esc(n.port)} · #${esc(n.regionId)}</div>
+            </div>
+            <div class="inbox-actions">
+              ${stunStatusHTML(n)}
+            </div>
+          </div>`;
+      })
+      .join("");
+  }
+
+  function renderSTUN() {
+    renderSTUNInto(dom.devicesStunCount, dom.devicesStunList);
+    renderSTUNInto(dom.settingsStunCount, dom.settingsStunList);
+  }
+
+  async function fetchSTUN() {
+    try {
+      const res = await fetch("/api/stun", { cache: "no-store" });
+      if (!res.ok) return;
+      const payload = await res.json();
+      state.stunNodes = payload.nodes || [];
+      renderSTUN();
+    } catch {
+      // ignore transient errors
+    }
+  }
+
+  async function probeSTUN(silent = false) {
+    if (state.stunProbing) return;
+    state.stunProbing = true;
+    dom.stunProbeBtns.forEach((b) => {
+      b.disabled = true;
+      b.classList.add("is-spinning");
+    });
+    try {
+      const res = await fetch("/api/stun/probe", { method: "POST" });
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload.error || "STUN 探测失败");
+      state.stunNodes = payload.nodes || [];
+      renderSTUN();
+      if (!silent) showToast("已完成 STUN 探测");
+    } catch (err) {
+      if (!silent) showToast(err.message || "STUN 探测失败");
+    } finally {
+      state.stunProbing = false;
+      dom.stunProbeBtns.forEach((b) => {
+        b.disabled = false;
+        b.classList.remove("is-spinning");
+      });
+    }
+  }
+
+  dom.stunProbeBtns.forEach((b) => b.addEventListener("click", () => probeSTUN(false)));
+
   // Initial route from hash
   const initialHash = location.hash.replace("#", "");
-  if (initialHash === "devices" || initialHash === "topology" || initialHash === "files") {
+  if (initialHash === "devices" || initialHash === "topology" || initialHash === "files" || initialHash === "settings") {
     setView(initialHash);
   }
 
-  // First fetch + 2s polling
-  fetchDashboard(false);
+  renderPingPrefs();
+  resetPingTimer();
+
+  // First fetch + 2s polling (status/traffic only; pings follow user settings)
+  fetchDashboard(false).then(() => {
+    if (state.pingPrefs.mode === "auto") {
+      triggerPingAll(true);
+    }
+  });
+  fetchSTUN().then(() => {
+    if (state.stunNodes.length > 0 && state.pingPrefs.mode === "auto") {
+      probeSTUN(true);
+    }
+  });
   fetchFileInbox(false);
   state.pollTimer = setInterval(() => {
     if (!document.hidden) {

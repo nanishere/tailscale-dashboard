@@ -60,6 +60,9 @@ func (f *fakeFileClient) DeleteWaitingFile(_ context.Context, name string) error
 	delete(f.waiting, name)
 	return nil
 }
+func (f *fakeFileClient) DERPMap(_ context.Context) (*tailscale.DERPMapResponse, error) {
+	return &tailscale.DERPMapResponse{}, nil
+}
 
 func TestSanitizeFilename(t *testing.T) {
 	valid := []string{"report.pdf", "photo 2026.png", "中文文件.txt"}

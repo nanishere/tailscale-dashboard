@@ -55,6 +55,9 @@ func (f *fakeClient) GetWaitingFile(_ context.Context, _ string) (io.ReadCloser,
 func (f *fakeClient) DeleteWaitingFile(_ context.Context, _ string) error {
 	return nil
 }
+func (f *fakeClient) DERPMap(_ context.Context) (*tailscale.DERPMapResponse, error) {
+	return &tailscale.DERPMapResponse{}, nil
+}
 
 func TestAggregatorRatesAndPingCaching(t *testing.T) {
 	fc := &fakeClient{
@@ -99,7 +102,7 @@ func TestAggregatorRatesAndPingCaching(t *testing.T) {
 
 	agg := NewAggregator(fc, "test")
 
-	// First fetch schedules pings for online peers only (skips offline).
+	// First fetch must NOT trigger automatic background pings anymore.
 	v1, err := agg.GetDashboard(context.Background())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -110,12 +113,20 @@ func TestAggregatorRatesAndPingCaching(t *testing.T) {
 	if !v1.Self.SubnetRouter || !v1.Self.MagicDNSEnabled {
 		t.Fatalf("expected subnet router and MagicDNS enabled: %+v", v1.Self)
 	}
+	if got := fc.pingCalls.Load(); got != 0 {
+		t.Fatalf("expected GetDashboard not to trigger pings, got %d", got)
+	}
 
-	// Wait briefly for background pings to populate cache.
-	time.Sleep(150 * time.Millisecond)
-
+	// Explicit TriggerPingAll pings online peers only (skips offline).
+	vPing, err := agg.TriggerPingAll(context.Background())
+	if err != nil {
+		t.Fatalf("TriggerPingAll error: %v", err)
+	}
 	if got := fc.pingCalls.Load(); got != 2 {
 		t.Fatalf("expected 2 ping calls (skipping offline), got %d", got)
+	}
+	if vPing.Peers[0].PingStatus != "ok" {
+		t.Fatalf("expected ok pingStatus, got %q", vPing.Peers[0].PingStatus)
 	}
 
 	// Simulate byte growth over >= 200ms.

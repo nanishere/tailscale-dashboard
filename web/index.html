@@ -28,6 +28,10 @@
         <span class="nav-badge-dot" id="files-nav-dot" hidden></span>
         <span class="nav-label">文件</span>
       </button>
+      <button type="button" class="nav-btn" data-view="settings" aria-label="偏好设置" title="设置">
+        <span class="nav-icon" data-icon="settings"></span>
+        <span class="nav-label">设置</span>
+      </button>
     </nav>
 
     <!-- Top-Right Utility Bar -->
@@ -118,6 +122,21 @@
         </div>
 
         <div class="device-list-card" id="device-list" role="list"></div>
+
+        <!-- Custom ACL STUN / DERP Card (shared view with Settings) -->
+        <div class="files-card stun-card" id="devices-stun-card">
+          <div class="files-card-head">
+            <div class="inbox-head-left">
+              <h2 class="files-section-title">ACL 自定义 STUN / DERP</h2>
+              <span class="inbox-count tabular" id="devices-stun-count">0</span>
+            </div>
+            <button type="button" class="ping-all-btn inbox-refresh-btn js-stun-probe" title="探测自定义 STUN 延迟">
+              <span class="ping-btn-icon" data-icon="radar"></span>
+              <span>测 STUN</span>
+            </button>
+          </div>
+          <div class="inbox-list" id="devices-stun-list" role="list"></div>
+        </div>
       </div>
     </section>
 
@@ -227,6 +246,84 @@
             </button>
           </div>
           <div class="inbox-list" id="inbox-list" role="list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Screen 5: Settings (Client Preferences + ACL Custom STUN) -->
+    <section id="view-settings" class="view" aria-label="偏好设置">
+      <div class="page-title-wrap">
+        <h1 class="page-title">设置</h1>
+      </div>
+
+      <div class="files-container">
+        <!-- Ping Strategy Card -->
+        <div class="files-card">
+          <div class="files-card-head">
+            <div>
+              <h2 class="files-section-title">测速策略</h2>
+              <p class="files-section-sub">仅保存在当前浏览器，不会修改任何 tailnet 配置</p>
+            </div>
+            <span class="limit-chip" id="ping-strategy-summary">每 60 秒自动</span>
+          </div>
+
+          <div class="settings-row">
+            <span class="settings-label">测速模式</span>
+            <div class="segmented" role="tablist" aria-label="测速模式">
+              <button type="button" class="seg-btn is-active" data-ping-mode="auto">自动定时测速</button>
+              <button type="button" class="seg-btn" data-ping-mode="manual">仅手动测速</button>
+            </div>
+          </div>
+
+          <div id="ping-interval-section" class="settings-interval-block">
+            <div class="settings-row">
+              <label class="settings-label" for="ping-interval-value">测速间隔</label>
+              <div class="interval-control">
+                <span class="interval-prefix">每</span>
+                <input type="number" id="ping-interval-value" class="interval-input tabular" min="1" max="999" value="60" />
+                <select id="ping-interval-unit" class="interval-select" aria-label="时间单位">
+                  <option value="s" selected>秒 (s)</option>
+                  <option value="m">分钟 (m)</option>
+                  <option value="h">小时 (h)</option>
+                </select>
+                <span class="interval-prefix">一次</span>
+              </div>
+            </div>
+
+            <div class="preset-row" aria-label="快捷预设">
+              <button type="button" class="preset-chip" data-preset="30:s">30s</button>
+              <button type="button" class="preset-chip is-active" data-preset="60:s">1m</button>
+              <button type="button" class="preset-chip" data-preset="5:m">5m</button>
+              <button type="button" class="preset-chip" data-preset="30:m">30m</button>
+              <button type="button" class="preset-chip" data-preset="1:h">1h</button>
+            </div>
+            <p class="settings-hint">最小间隔 10 秒；页面切到后台时自动暂停定时器，减少无效探测。</p>
+          </div>
+
+          <div class="send-footer">
+            <button type="button" id="btn-settings-ping-now" class="ping-all-btn">
+              <span class="ping-btn-icon" data-icon="radar"></span>
+              <span>立即测速一次</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Custom ACL STUN / DERP Card -->
+        <div class="files-card stun-card" id="settings-stun-card">
+          <div class="files-card-head">
+            <div>
+              <div class="inbox-head-left">
+                <h2 class="files-section-title">ACL 自定义 STUN / DERP</h2>
+                <span class="inbox-count tabular" id="settings-stun-count">0</span>
+              </div>
+              <p class="files-section-sub">读取自本机 /localapi/v0/derpmap（自定义 RegionID ≥ 900 或 STUNOnly）</p>
+            </div>
+            <button type="button" class="ping-all-btn inbox-refresh-btn js-stun-probe" title="探测自定义 STUN 延迟">
+              <span class="ping-btn-icon" data-icon="radar"></span>
+              <span>测 STUN</span>
+            </button>
+          </div>
+          <div class="inbox-list" id="settings-stun-list" role="list"></div>
         </div>
       </div>
     </section>

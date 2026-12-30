@@ -255,3 +255,35 @@ func (m *MockClient) DeleteWaitingFile(_ context.Context, name string) error {
 	}
 	return errors.New("file not found")
 }
+
+// DERPMap returns a mock DERP map with 2 custom ACL STUN-only regions.
+func (m *MockClient) DERPMap(_ context.Context) (*DERPMapResponse, error) {
+	return &DERPMapResponse{
+		Regions: map[string]DERPRegion{
+			"1": {
+				RegionID:   1,
+				RegionCode: "nyc",
+				RegionName: "New York City",
+				Nodes: []DERPNode{
+					{Name: "1a", RegionID: 1, HostName: "derp1.tailscale.com", STUNPort: 3478, DERPPort: 443},
+				},
+			},
+			"900": {
+				RegionID:   900,
+				RegionCode: "stun-hk",
+				RegionName: "HK Custom STUN",
+				Nodes: []DERPNode{
+					{Name: "900a", RegionID: 900, HostName: "stun-hk.example.ts", STUNPort: 3478, STUNOnly: true},
+				},
+			},
+			"901": {
+				RegionID:   901,
+				RegionCode: "stun-jp",
+				RegionName: "Tokyo Custom STUN",
+				Nodes: []DERPNode{
+					{Name: "901a", RegionID: 901, HostName: "stun-jp.example.ts", STUNPort: 3478, STUNOnly: true},
+				},
+			},
+		},
+	}, nil
+}

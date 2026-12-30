@@ -48,7 +48,8 @@ func main() {
 	maxUploadBytes := envInt64OrDefault("MAX_UPLOAD_BYTES", service.DefaultMaxUploadBytes)
 	saveDir := strings.TrimSpace(os.Getenv("TAILDROP_SAVE_DIR"))
 	fileSvc := service.NewFileService(client, maxUploadBytes, saveDir)
-	handler := httpapi.NewServer(agg, fileSvc, web.FS())
+	stunSvc := service.NewSTUNService(client, mode == "mock")
+	handler := httpapi.NewServer(agg, fileSvc, stunSvc, web.FS())
 
 	srv := &http.Server{
 		Addr:              listenAddr,

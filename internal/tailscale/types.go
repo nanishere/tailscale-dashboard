@@ -15,6 +15,32 @@ type Client interface {
 	WaitingFiles(ctx context.Context) ([]WaitingFile, error)
 	GetWaitingFile(ctx context.Context, name string) (io.ReadCloser, int64, error)
 	DeleteWaitingFile(ctx context.Context, name string) error
+	DERPMap(ctx context.Context) (*DERPMapResponse, error)
+}
+
+// DERPMapResponse mirrors /localapi/v0/derpmap returned by tailscaled.
+type DERPMapResponse struct {
+	Regions map[string]DERPRegion `json:"Regions"`
+}
+
+// DERPRegion represents a DERP/STUN region from the tailnet DERP map.
+type DERPRegion struct {
+	RegionID   int        `json:"RegionID"`
+	RegionCode string     `json:"RegionCode"`
+	RegionName string     `json:"RegionName"`
+	Nodes      []DERPNode `json:"Nodes"`
+}
+
+// DERPNode represents a single node inside a DERPRegion.
+type DERPNode struct {
+	Name     string `json:"Name"`
+	RegionID int    `json:"RegionID"`
+	HostName string `json:"HostName"`
+	IPv4     string `json:"IPv4,omitempty"`
+	IPv6     string `json:"IPv6,omitempty"`
+	STUNPort int    `json:"STUNPort,omitempty"`
+	DERPPort int    `json:"DERPPort,omitempty"`
+	STUNOnly bool   `json:"STUNOnly,omitempty"`
 }
 
 // FileTarget describes an online tailnet peer eligible to receive Taildrop files.
