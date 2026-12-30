@@ -23,6 +23,11 @@
         <span class="nav-icon" data-icon="topology"></span>
         <span class="nav-label">拓扑</span>
       </button>
+      <button type="button" class="nav-btn" data-view="files" aria-label="Taildrop 文件" title="文件">
+        <span class="nav-icon" data-icon="files"></span>
+        <span class="nav-badge-dot" id="files-nav-dot" hidden></span>
+        <span class="nav-label">文件</span>
+      </button>
     </nav>
 
     <!-- Top-Right Utility Bar -->
@@ -150,6 +155,79 @@
         <button type="button" id="btn-topo-reset" class="topo-ctrl-btn" aria-label="重置视图" title="居中重置">
           <span data-icon="target"></span>
         </button>
+      </div>
+    </section>
+
+    <!-- Screen 4: Taildrop Files -->
+    <section id="view-files" class="view" aria-label="Taildrop 文件互传">
+      <div class="page-title-wrap">
+        <h1 class="page-title">文件</h1>
+      </div>
+
+      <div class="files-container">
+        <!-- Send Card -->
+        <div class="files-card">
+          <div class="files-card-head">
+            <div>
+              <h2 class="files-section-title">发送到设备</h2>
+              <p class="files-section-sub">仅限当前 tailnet 内在线设备 · 发送后自动清理临时文件</p>
+            </div>
+            <span class="limit-chip" id="files-limit-chip">上限 2 GB</span>
+          </div>
+
+          <input type="file" id="file-input" class="sr-only" />
+          <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="拖拽或点击选择文件">
+            <span class="drop-icon" data-icon="upload"></span>
+            <div class="drop-copy" id="drop-empty">
+              <div class="drop-title">拖拽文件到这里，或点击选择</div>
+              <div class="drop-hint">走本机 Taildrop 直传，不长期落盘</div>
+            </div>
+            <div class="drop-selected" id="drop-selected" hidden>
+              <span class="drop-file-name" id="selected-file-name">--</span>
+              <span class="drop-file-size tabular" id="selected-file-size">0 B</span>
+              <button type="button" id="btn-clear-file" class="icon-close-btn" aria-label="移除所选文件" title="移除">
+                <span data-icon="close"></span>
+              </button>
+            </div>
+          </div>
+
+          <div class="target-section">
+            <div class="target-label">选择目标设备</div>
+            <div class="target-grid" id="file-targets" role="radiogroup" aria-label="目标设备"></div>
+          </div>
+
+          <div class="send-footer">
+            <div class="progress-wrap" id="send-progress-wrap" hidden>
+              <div class="progress-meta">
+                <span id="send-progress-text">准备中...</span>
+                <span class="tabular" id="send-progress-pct">0%</span>
+              </div>
+              <div class="progress-track">
+                <div class="progress-bar" id="send-progress-bar"></div>
+              </div>
+            </div>
+            <div class="send-status-msg" id="send-status-msg" hidden></div>
+            <button type="button" id="btn-send-file" class="send-primary-btn" disabled>
+              <span data-icon="send"></span>
+              <span id="btn-send-label">发送文件</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Inbox Card -->
+        <div class="files-card">
+          <div class="files-card-head">
+            <div class="inbox-head-left">
+              <h2 class="files-section-title">收件箱</h2>
+              <span class="inbox-count tabular" id="inbox-count">0</span>
+            </div>
+            <button type="button" id="btn-refresh-inbox" class="ping-all-btn inbox-refresh-btn" title="刷新收件箱">
+              <span class="ping-btn-icon" data-icon="refresh"></span>
+              <span>刷新</span>
+            </button>
+          </div>
+          <div class="inbox-list" id="inbox-list" role="list"></div>
+        </div>
       </div>
     </section>
 

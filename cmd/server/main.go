@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -44,14 +45,15 @@ func main() {
 	}
 
 	agg := service.NewAggregator(client, mode)
-	handler := httpapi.NewServer(agg, web.FS())
+	maxUploadBytes := envInt64OrDefault("MAX_UPLOAD_BYTES", service.DefaultMaxUploadBytes)
+	saveDir := strings.TrimSpace(os.Getenv("TAILDROP_SAVE_DIR"))
+	fileSvc := service.NewFileService(client, maxUploadBytes, saveDir)
+	handler := httpapi.NewServer(agg, fileSvc, web.FS())
 
 	srv := &http.Server{
 		Addr:              listenAddr,
 		Handler:           handler,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      15 * time.Second,
+		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 
@@ -84,4 +86,16 @@ func isTruthy(v string) bool {
 	default:
 		return false
 	}
+}
+
+func envInt64OrDefault(key string, fallback int64) int64 {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || v <= 0 {
+		return fallback
+	}
+	return v
 }

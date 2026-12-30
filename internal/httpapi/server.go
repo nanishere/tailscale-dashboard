@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"net/http"
 	"strings"
@@ -9,18 +10,20 @@ import (
 	"tailscale-dashboard/internal/service"
 )
 
-// Server exposes the strictly read-only HTTP API and embedded SPA assets.
+// Server exposes the dashboard read-only API, optional Taildrop file endpoints, and embedded SPA assets.
 type Server struct {
 	agg     *service.Aggregator
+	files   *service.FileService
 	static  http.Handler
 	mux     *http.ServeMux
 	webRoot fs.FS
 }
 
 // NewServer constructs an HTTP server handler with security headers and static asset fallback.
-func NewServer(agg *service.Aggregator, webRoot fs.FS) *Server {
+func NewServer(agg *service.Aggregator, files *service.FileService, webRoot fs.FS) *Server {
 	s := &Server{
 		agg:     agg,
+		files:   files,
 		static:  http.FileServer(http.FS(webRoot)),
 		mux:     http.NewServeMux(),
 		webRoot: webRoot,
@@ -29,6 +32,15 @@ func NewServer(agg *service.Aggregator, webRoot fs.FS) *Server {
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.mux.HandleFunc("GET /api/dashboard", s.handleDashboard)
 	s.mux.HandleFunc("POST /api/ping", s.handlePingAll)
+
+	if files != nil {
+		s.mux.HandleFunc("GET /api/files/targets", s.handleFileTargets)
+		s.mux.HandleFunc("GET /api/files/inbox", s.handleFileInbox)
+		s.mux.HandleFunc("POST /api/files/send", s.handleFileSend)
+		s.mux.HandleFunc("GET /api/files/download/{name}", s.handleFileDownload)
+		s.mux.HandleFunc("POST /api/files/save/{name}", s.handleFileSave)
+	}
+
 	s.mux.HandleFunc("GET /", s.handleStatic)
 
 	return s
@@ -68,6 +80,150 @@ func (s *Server) handlePingAll(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, view)
+}
+
+func (s *Server) handleFileTargets(w http.ResponseWriter, r *http.Request) {
+	targets, err := s.files.Targets(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"error": "无法获取可接收 Taildrop 的设备列表。",
+		})
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"targets": targets})
+}
+
+func (s *Server) handleFileInbox(w http.ResponseWriter, r *http.Request) {
+	view, err := s.files.Inbox(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"error": "无法读取 Taildrop 收件箱。",
+		})
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, view)
+}
+
+func (s *Server) handleFileSend(w http.ResponseWriter, r *http.Request) {
+	// Allow multipart overhead (1 MiB) beyond the single-file limit.
+	maxBody := s.files.MaxUploadBytes() + (1 << 20)
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+
+	mr, err := r.MultipartReader()
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求格式无效，需要 multipart/form-data。"})
+		return
+	}
+
+	var (
+		targetID string
+		sentName string
+		sentSize int64
+		gotFile  bool
+	)
+
+	for {
+		part, err := mr.NextPart()
+		if err != nil {
+			if err.Error() == "EOF" {
+				break
+			}
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "文件超过大小上限。"})
+				return
+			}
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "读取上传内容失败。"})
+			return
+		}
+
+		name := part.FormName()
+		if name == "targetId" {
+			buf := make([]byte, 256)
+			n, _ := part.Read(buf)
+			targetID = strings.TrimSpace(string(buf[:n]))
+			_ = part.Close()
+			continue
+		}
+
+		if name == "file" {
+			gotFile = true
+			filename := part.FileName()
+			sentName, sentSize, err = s.files.SendFile(r.Context(), targetID, filename, part)
+			_ = part.Close()
+			if err != nil {
+				switch {
+				case errors.Is(err, service.ErrInvalidFilename):
+					writeJSON(w, http.StatusBadRequest, map[string]any{"error": "文件名不合法。"})
+				case errors.Is(err, service.ErrInvalidTarget):
+					writeJSON(w, http.StatusBadRequest, map[string]any{"error": "目标设备离线或不在当前 tailnet 内。"})
+				case errors.Is(err, service.ErrFileTooLarge):
+					writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "文件超过大小上限。"})
+				default:
+					writeJSON(w, http.StatusBadGateway, map[string]any{"error": "Taildrop 发送失败，请确认目标设备已开启文件接收。"})
+				}
+				return
+			}
+			continue
+		}
+		_ = part.Close()
+	}
+
+	if !gotFile {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请先选择要发送的文件。"})
+		return
+	}
+
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"filename": sentName,
+		"size":     sentSize,
+	})
+}
+
+func (s *Server) handleFileDownload(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	err := s.files.DownloadWaitingFile(r.Context(), name, w)
+	if err != nil {
+		// If headers were already written during streaming, we can't send JSON.
+		if w.Header().Get("Content-Disposition") != "" {
+			return
+		}
+		switch {
+		case errors.Is(err, service.ErrInvalidFilename):
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "文件名不合法。"})
+		case errors.Is(err, service.ErrFileNotFound):
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": "待接收文件不存在或已被取走。"})
+		default:
+			writeJSON(w, http.StatusBadGateway, map[string]any{"error": "下载待接收文件失败。"})
+		}
+	}
+}
+
+func (s *Server) handleFileSave(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	savedAs, err := s.files.SaveWaitingFile(r.Context(), name)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrSaveDisabled):
+			writeJSON(w, http.StatusForbidden, map[string]any{"error": "未配置 NAS 共享保存目录，该功能默认关闭。"})
+		case errors.Is(err, service.ErrInvalidFilename):
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "文件名不合法。"})
+		case errors.Is(err, service.ErrFileNotFound):
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": "待接收文件不存在或已被取走。"})
+		default:
+			writeJSON(w, http.StatusBadGateway, map[string]any{"error": "保存到 NAS 目录失败，请检查挂载权限。"})
+		}
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"savedAs": savedAs,
+	})
 }
 
 func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {

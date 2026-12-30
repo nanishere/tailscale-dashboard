@@ -1,23 +1,28 @@
 package tailscale
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"io"
 	"math/rand/v2"
 	"os"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 )
 
 // MockClient simulates a live tailscaled LocalAPI using a desensitized JSON snapshot.
 type MockClient struct {
-	mu      sync.Mutex
-	base    StatusResponse
-	started time.Time
-	calls   int
-	latMap  map[string]float64
+	mu           sync.Mutex
+	base         StatusResponse
+	started      time.Time
+	calls        int
+	latMap       map[string]float64
+	waitingFiles []WaitingFile
 }
 
 // NewMockClient loads a mock status JSON from disk (or falls back to rawJSON if path is empty).
@@ -44,10 +49,28 @@ func NewMockClient(path string, rawJSON []byte) (*MockClient, error) {
 		"100.68.222.61": 122.0, // ipad-air (peer relay)
 	}
 
+	now := time.Now().UTC()
+	t1 := now.Add(-12 * time.Minute)
+	t2 := now.Add(-48 * time.Minute)
+
 	return &MockClient{
 		base:    status,
 		started: time.Now(),
 		latMap:  latMap,
+		waitingFiles: []WaitingFile{
+			{
+				Name:       "NAS-Backup-Report.pdf",
+				Size:       2_481_920,
+				Sender:     "macbook-pro",
+				ReceivedAt: &t1,
+			},
+			{
+				Name:       "desk-setup.png",
+				Size:       862_410,
+				Sender:     "iphone-16",
+				ReceivedAt: &t2,
+			},
+		},
 	}, nil
 }
 
@@ -144,4 +167,91 @@ func (m *MockClient) Ping(ctx context.Context, ip string) (*PingResult, error) {
 		return res, nil
 	}
 	return nil, errors.New("peer not found")
+}
+
+// FileTargets returns online peers from the mock status snapshot.
+func (m *MockClient) FileTargets(_ context.Context) ([]FileTarget, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	targets := make([]FileTarget, 0, len(m.base.Peer))
+	for id, p := range m.base.Peer {
+		if !p.Online {
+			continue
+		}
+		ip := ""
+		if len(p.TailscaleIPs) > 0 {
+			ip = p.TailscaleIPs[0]
+		}
+		targets = append(targets, FileTarget{
+			ID:       id,
+			HostName: p.HostName,
+			DNSName:  strings.TrimSuffix(p.DNSName, "."),
+			IP:       ip,
+			OS:       p.OS,
+			Online:   true,
+		})
+	}
+	sort.Slice(targets, func(i, j int) bool {
+		return strings.ToLower(targets[i].HostName) < strings.ToLower(targets[j].HostName)
+	})
+	return targets, nil
+}
+
+// PutFile simulates streaming a file to a tailnet peer.
+func (m *MockClient) PutFile(ctx context.Context, targetID, _ string, body io.Reader, _ int64) error {
+	m.mu.Lock()
+	peer, ok := m.base.Peer[targetID]
+	m.mu.Unlock()
+	if !ok || !peer.Online {
+		return errors.New("target unavailable")
+	}
+
+	if _, err := io.Copy(io.Discard, body); err != nil {
+		return err
+	}
+	select {
+	case <-time.After(260 * time.Millisecond):
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return nil
+}
+
+// WaitingFiles returns the current mock Taildrop inbox.
+func (m *MockClient) WaitingFiles(_ context.Context) ([]WaitingFile, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	out := make([]WaitingFile, len(m.waitingFiles))
+	copy(out, m.waitingFiles)
+	return out, nil
+}
+
+// GetWaitingFile returns a mock file stream for download testing.
+func (m *MockClient) GetWaitingFile(_ context.Context, name string) (io.ReadCloser, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	for _, f := range m.waitingFiles {
+		if f.Name == name {
+			payload := []byte("Mock Taildrop payload for " + f.Name + "\nSent from: " + f.Sender + "\n")
+			return io.NopCloser(bytes.NewReader(payload)), int64(len(payload)), nil
+		}
+	}
+	return nil, 0, errors.New("file not found")
+}
+
+// DeleteWaitingFile removes a mock waiting file after retrieval.
+func (m *MockClient) DeleteWaitingFile(_ context.Context, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	for i, f := range m.waitingFiles {
+		if f.Name == name {
+			m.waitingFiles = append(m.waitingFiles[:i], m.waitingFiles[i+1:]...)
+			return nil
+		}
+	}
+	return errors.New("file not found")
 }

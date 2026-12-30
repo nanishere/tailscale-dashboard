@@ -19,10 +19,11 @@ func TestDashboardAndSecurityHeaders(t *testing.T) {
 		t.Fatalf("mock init failed: %v", err)
 	}
 	agg := service.NewAggregator(mc, "mock")
+	files := service.NewFileService(mc, service.DefaultMaxUploadBytes, "")
 	staticFS := fstest.MapFS{
 		"index.html": &fstest.MapFile{Data: []byte("<!doctype html><title>test</title>")},
 	}
-	srv := NewServer(agg, staticFS)
+	srv := NewServer(agg, files, staticFS)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/dashboard", nil)
 	rec := httptest.NewRecorder()

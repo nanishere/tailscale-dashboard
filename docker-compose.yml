@@ -9,7 +9,11 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    # Taildrop 上传中转专用内存盘，文件发送完成即删，不写入容器镜像层
+    tmpfs:
+      - /tmp:size=2560M,mode=1777
     # 仅绑定本机回环地址，绝不要直接暴露 0.0.0.0:5253 到公网。
+    # 文件页具备收发能力，必须放在 Lucky 反向代理登录验证之后。
     # 如果 Lucky 运行在另一台设备或独立容器网络中，可改为 NAS 内网 IP，例如：
     # - "192.168.31.168:5253:5253"
     ports:
@@ -17,10 +21,16 @@ services:
     environment:
       LISTEN_ADDR: ":5253"
       TS_SOCKET: "/var/run/tailscale/tailscaled.sock"
+      # 单文件上传大小上限（字节），默认 2 GiB
+      MAX_UPLOAD_BYTES: "2147483648"
+      # 可选：启用「保存到 NAS 共享目录」按钮（默认留空关闭）
+      # TAILDROP_SAVE_DIR: "/data/taildrop"
       # 本地无 tailscaled 时可设为 "1" 预览演示数据
       # TS_MOCK: "1"
     volumes:
       # 只读挂载本机 tailscaled.sock（先在 NAS 上用 README 中的命令确认实际路径）
       - ${TS_SOCKET_PATH:-/var/run/tailscale/tailscaled.sock}:/var/run/tailscale/tailscaled.sock:ro
+      # 若启用了 TAILDROP_SAVE_DIR，取消注释并挂载对应的 NAS 共享目录：
+      # - /volume1/share/taildrop:/data/taildrop:rw
     # 如非 root 用户读取 tailscaled.sock 报 permission denied，请按 README 取消注释并填入实际 UID:GID
     # user: "0:0"

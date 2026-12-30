@@ -10,6 +10,13 @@
     pinging: false,
     toastTimer: 0,
     pollTimer: 0,
+    selectedFile: null,
+    selectedTargetId: "",
+    targets: [],
+    inbox: [],
+    saveEnabled: false,
+    maxUploadBytes: 2 * 1024 * 1024 * 1024,
+    sending: false,
   };
 
   const dom = {
@@ -19,6 +26,7 @@
       overview: document.getElementById("view-overview"),
       devices: document.getElementById("view-devices"),
       topology: document.getElementById("view-topology"),
+      files: document.getElementById("view-files"),
     },
     btnPrivacy: document.getElementById("btn-privacy"),
     btnRefresh: document.getElementById("btn-refresh"),
@@ -56,6 +64,26 @@
     popoverBody: document.getElementById("popover-body"),
     popoverClose: document.getElementById("popover-close"),
     toast: document.getElementById("toast"),
+    filesNavDot: document.getElementById("files-nav-dot"),
+    filesLimitChip: document.getElementById("files-limit-chip"),
+    fileInput: document.getElementById("file-input"),
+    dropZone: document.getElementById("drop-zone"),
+    dropEmpty: document.getElementById("drop-empty"),
+    dropSelected: document.getElementById("drop-selected"),
+    selectedFileName: document.getElementById("selected-file-name"),
+    selectedFileSize: document.getElementById("selected-file-size"),
+    btnClearFile: document.getElementById("btn-clear-file"),
+    fileTargets: document.getElementById("file-targets"),
+    btnSendFile: document.getElementById("btn-send-file"),
+    btnSendLabel: document.getElementById("btn-send-label"),
+    sendProgressWrap: document.getElementById("send-progress-wrap"),
+    sendProgressText: document.getElementById("send-progress-text"),
+    sendProgressPct: document.getElementById("send-progress-pct"),
+    sendProgressBar: document.getElementById("send-progress-bar"),
+    sendStatusMsg: document.getElementById("send-status-msg"),
+    inboxCount: document.getElementById("inbox-count"),
+    inboxList: document.getElementById("inbox-list"),
+    btnRefreshInbox: document.getElementById("btn-refresh-inbox"),
   };
 
   window.TSIcons.hydrateIcons(document);
@@ -173,6 +201,10 @@
       el.classList.toggle("is-active", key === next);
     });
     topo.setVisible(next === "topology");
+    if (next === "files") {
+      fetchFileTargets();
+      fetchFileInbox();
+    }
     if (history.replaceState) {
       const hash = next === "overview" ? "" : `#${next}`;
       history.replaceState(null, "", `${location.pathname}${location.search}${hash}`);
@@ -498,15 +530,285 @@
     if (e.key === "Escape" && !dom.popover.hidden) closePopover();
   });
 
+  // Taildrop Files
+  function updateSendButtonState() {
+    dom.btnSendFile.disabled = state.sending || !state.selectedFile || !state.selectedTargetId;
+    dom.btnSendLabel.textContent = state.sending ? "发送中..." : "发送文件";
+  }
+
+  function setSelectedFile(file) {
+    state.selectedFile = file || null;
+    if (state.selectedFile) {
+      dom.dropEmpty.hidden = true;
+      dom.dropSelected.hidden = false;
+      dom.selectedFileName.textContent = state.selectedFile.name;
+      dom.selectedFileSize.textContent = formatBytes(state.selectedFile.size);
+    } else {
+      dom.dropEmpty.hidden = false;
+      dom.dropSelected.hidden = true;
+      dom.fileInput.value = "";
+    }
+    dom.sendStatusMsg.hidden = true;
+    updateSendButtonState();
+  }
+
+  function renderFileTargets() {
+    if (!state.targets.length) {
+      dom.fileTargets.innerHTML = `<div class="empty-state" style="grid-column:1/-1;padding:16px">暂无可接收 Taildrop 的在线设备</div>`;
+      return;
+    }
+    if (!state.targets.some((t) => t.id === state.selectedTargetId)) {
+      state.selectedTargetId = state.targets[0].id;
+    }
+    dom.fileTargets.innerHTML = state.targets
+      .map((t) => {
+        const osKind = window.TSIcons.osKind(t.os, false);
+        const sel = t.id === state.selectedTargetId ? "is-selected" : "";
+        return `
+          <button type="button" class="target-chip ${sel}" data-target-id="${esc(t.id)}" role="radio" aria-checked="${t.id === state.selectedTargetId}">
+            <span class="os-badge os-${osKind}" style="width:28px;height:28px;border-radius:8px">${window.TSIcons.osSVG(osKind)}</span>
+            <span class="target-chip-info">
+              <span class="target-chip-name privacy-target">${esc(t.hostName)}</span>
+              <span class="target-chip-ip privacy-target">${esc(t.ip || "-")}</span>
+            </span>
+          </button>`;
+      })
+      .join("");
+
+    dom.fileTargets.querySelectorAll(".target-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        state.selectedTargetId = chip.dataset.targetId;
+        renderFileTargets();
+        updateSendButtonState();
+      });
+    });
+    updateSendButtonState();
+  }
+
+  function renderInbox() {
+    const count = state.inbox.length;
+    dom.inboxCount.textContent = String(count);
+    dom.filesNavDot.hidden = count === 0;
+    dom.filesLimitChip.textContent = `上限 ${formatBytes(state.maxUploadBytes).replace(".00 ", " ").replace(".0 ", " ")}`;
+
+    if (!count) {
+      dom.inboxList.innerHTML = `<div class="empty-state" style="padding:26px 16px">收件箱为空，其他设备用 Taildrop 发来的文件会显示在这里</div>`;
+      return;
+    }
+
+    dom.inboxList.innerHTML = state.inbox
+      .map((f) => {
+        const metaParts = [formatBytes(f.size)];
+        if (f.sender) metaParts.push(`来自 ${f.sender}`);
+        if (f.receivedAt) metaParts.push(formatRelativeTime(f.receivedAt));
+        const saveBtn = state.saveEnabled
+          ? `<button type="button" class="inbox-action-btn" data-save="${esc(f.name)}">${window.TSIcons.ui.save}<span>存到 NAS</span></button>`
+          : "";
+        return `
+          <div class="inbox-row" role="listitem">
+            <span class="inbox-file-icon">${window.TSIcons.ui.file}</span>
+            <div class="inbox-info">
+              <div class="inbox-name">${esc(f.name)}</div>
+              <div class="inbox-meta tabular">${esc(metaParts.join(" · "))}</div>
+            </div>
+            <div class="inbox-actions">
+              ${saveBtn}
+              <button type="button" class="inbox-action-btn" data-download="${esc(f.name)}">${window.TSIcons.ui.download}<span>下载</span></button>
+            </div>
+          </div>`;
+      })
+      .join("");
+
+    dom.inboxList.querySelectorAll("[data-download]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const name = btn.getAttribute("data-download");
+        const url = `/api/files/download/${encodeURIComponent(name)}`;
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        showToast(`开始下载：${name}`);
+        setTimeout(() => fetchFileInbox(), 1200);
+      });
+    });
+
+    dom.inboxList.querySelectorAll("[data-save]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const name = btn.getAttribute("data-save");
+        btn.disabled = true;
+        try {
+          const res = await fetch(`/api/files/save/${encodeURIComponent(name)}`, { method: "POST" });
+          const payload = await res.json();
+          if (!res.ok) throw new Error(payload.error || "保存失败");
+          showToast(`已保存到 NAS：${payload.savedAs}`);
+          fetchFileInbox();
+        } catch (err) {
+          showToast(err.message || "保存失败");
+          btn.disabled = false;
+        }
+      });
+    });
+  }
+
+  async function fetchFileTargets() {
+    try {
+      const res = await fetch("/api/files/targets", { cache: "no-store" });
+      if (!res.ok) return;
+      const payload = await res.json();
+      state.targets = payload.targets || [];
+      renderFileTargets();
+    } catch {
+      // Keep previous list on transient error
+    }
+  }
+
+  async function fetchFileInbox(manual = false) {
+    if (manual) dom.btnRefreshInbox.classList.add("is-spinning");
+    try {
+      const res = await fetch("/api/files/inbox", { cache: "no-store" });
+      if (!res.ok) return;
+      const payload = await res.json();
+      state.inbox = payload.files || [];
+      state.saveEnabled = Boolean(payload.saveEnabled);
+      if (payload.maxUploadBytes) state.maxUploadBytes = payload.maxUploadBytes;
+      renderInbox();
+    } catch {
+      // Silent retry next cycle
+    } finally {
+      if (manual) setTimeout(() => dom.btnRefreshInbox.classList.remove("is-spinning"), 260);
+    }
+  }
+
+  function showSendStatus(msg, isError = false) {
+    dom.sendStatusMsg.textContent = msg;
+    dom.sendStatusMsg.classList.toggle("is-error", isError);
+    dom.sendStatusMsg.hidden = false;
+  }
+
+  function sendSelectedFile() {
+    if (!state.selectedFile || !state.selectedTargetId || state.sending) return;
+    if (state.selectedFile.size > state.maxUploadBytes) {
+      showSendStatus(`文件超过上限（${formatBytes(state.maxUploadBytes)}）`, true);
+      return;
+    }
+
+    state.sending = true;
+    dom.sendStatusMsg.hidden = true;
+    dom.sendProgressWrap.hidden = false;
+    dom.sendProgressText.textContent = "上传到本机中转...";
+    dom.sendProgressPct.textContent = "0%";
+    dom.sendProgressBar.style.width = "0%";
+    updateSendButtonState();
+
+    const fd = new FormData();
+    // Append targetId before file so streaming multipart parser knows target immediately.
+    fd.append("targetId", state.selectedTargetId);
+    fd.append("file", state.selectedFile, state.selectedFile.name);
+
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/files/send");
+
+    xhr.upload.addEventListener("progress", (e) => {
+      if (!e.lengthComputable) return;
+      const pct = Math.min(99, Math.round((e.loaded / e.total) * 100));
+      dom.sendProgressPct.textContent = `${pct}%`;
+      dom.sendProgressBar.style.width = `${pct}%`;
+      if (pct >= 99) {
+        dom.sendProgressText.textContent = "正在通过 Taildrop 推送...";
+      }
+    });
+
+    xhr.addEventListener("load", () => {
+      state.sending = false;
+      let payload = {};
+      try {
+        payload = JSON.parse(xhr.responseText || "{}");
+      } catch {
+        // ignore
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        const sentName = payload.filename || state.selectedFile.name;
+        dom.sendProgressPct.textContent = "100%";
+        dom.sendProgressBar.style.width = "100%";
+        setSelectedFile(null);
+        showSendStatus(`已发送：${sentName}`);
+        showToast(`Taildrop 发送成功`);
+        setTimeout(() => {
+          dom.sendProgressWrap.hidden = true;
+        }, 1200);
+      } else {
+        dom.sendProgressWrap.hidden = true;
+        showSendStatus(payload.error || "发送失败", true);
+      }
+      updateSendButtonState();
+    });
+
+    xhr.addEventListener("error", () => {
+      state.sending = false;
+      dom.sendProgressWrap.hidden = true;
+      showSendStatus("网络错误，发送中止", true);
+      updateSendButtonState();
+    });
+
+    xhr.send(fd);
+  }
+
+  dom.dropZone.addEventListener("click", (e) => {
+    if (e.target.closest("#btn-clear-file")) return;
+    dom.fileInput.click();
+  });
+  dom.dropZone.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      dom.fileInput.click();
+    }
+  });
+  dom.fileInput.addEventListener("change", () => {
+    setSelectedFile(dom.fileInput.files?.[0] || null);
+  });
+  dom.btnClearFile.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setSelectedFile(null);
+  });
+  ["dragenter", "dragover"].forEach((evt) => {
+    dom.dropZone.addEventListener(evt, (e) => {
+      e.preventDefault();
+      dom.dropZone.classList.add("is-dragover");
+    });
+  });
+  ["dragleave", "drop"].forEach((evt) => {
+    dom.dropZone.addEventListener(evt, (e) => {
+      e.preventDefault();
+      dom.dropZone.classList.remove("is-dragover");
+    });
+  });
+  dom.dropZone.addEventListener("drop", (e) => {
+    const file = e.dataTransfer?.files?.[0];
+    if (file) setSelectedFile(file);
+  });
+  dom.btnSendFile.addEventListener("click", sendSelectedFile);
+  dom.btnRefreshInbox.addEventListener("click", () => {
+    fetchFileTargets();
+    fetchFileInbox(true);
+  });
+
   // Initial route from hash
   const initialHash = location.hash.replace("#", "");
-  if (initialHash === "devices" || initialHash === "topology") {
+  if (initialHash === "devices" || initialHash === "topology" || initialHash === "files") {
     setView(initialHash);
   }
 
   // First fetch + 2s polling
   fetchDashboard(false);
+  fetchFileInbox(false);
   state.pollTimer = setInterval(() => {
-    if (!document.hidden) fetchDashboard(false);
+    if (!document.hidden) {
+      fetchDashboard(false);
+      if (state.view === "files") {
+        fetchFileInbox(false);
+      }
+    }
   }, POLL_INTERVAL_MS);
 })();

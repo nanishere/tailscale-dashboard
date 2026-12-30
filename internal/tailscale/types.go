@@ -2,13 +2,37 @@ package tailscale
 
 import (
 	"context"
+	"io"
 	"time"
 )
 
-// Client is a strictly read-only interface for querying a local tailscaled daemon.
+// Client is a local tailscaled client supporting read-only status/ping plus Taildrop file transfer.
 type Client interface {
 	Status(ctx context.Context) (*StatusResponse, error)
 	Ping(ctx context.Context, ip string) (*PingResult, error)
+	FileTargets(ctx context.Context) ([]FileTarget, error)
+	PutFile(ctx context.Context, targetID, filename string, body io.Reader, size int64) error
+	WaitingFiles(ctx context.Context) ([]WaitingFile, error)
+	GetWaitingFile(ctx context.Context, name string) (io.ReadCloser, int64, error)
+	DeleteWaitingFile(ctx context.Context, name string) error
+}
+
+// FileTarget describes an online tailnet peer eligible to receive Taildrop files.
+type FileTarget struct {
+	ID       string `json:"id"`
+	HostName string `json:"hostName"`
+	DNSName  string `json:"dnsName"`
+	IP       string `json:"ip"`
+	OS       string `json:"os"`
+	Online   bool   `json:"online"`
+}
+
+// WaitingFile describes a Taildrop file currently waiting to be retrieved.
+type WaitingFile struct {
+	Name       string     `json:"name"`
+	Size       int64      `json:"size"`
+	Sender     string     `json:"sender,omitempty"`
+	ReceivedAt *time.Time `json:"receivedAt,omitempty"`
 }
 
 // StatusResponse mirrors the subset of /localapi/v0/status needed for read-only display.

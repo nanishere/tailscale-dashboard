@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"io"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -37,6 +38,22 @@ func (f *fakeClient) Ping(_ context.Context, ip string) (*tailscale.PingResult, 
 		LatencySeconds: 0.0725,
 		DERPRegionCode: "hkg",
 	}, nil
+}
+
+func (f *fakeClient) FileTargets(_ context.Context) ([]tailscale.FileTarget, error) {
+	return nil, nil
+}
+func (f *fakeClient) PutFile(_ context.Context, _, _ string, _ io.Reader, _ int64) error {
+	return nil
+}
+func (f *fakeClient) WaitingFiles(_ context.Context) ([]tailscale.WaitingFile, error) {
+	return nil, nil
+}
+func (f *fakeClient) GetWaitingFile(_ context.Context, _ string) (io.ReadCloser, int64, error) {
+	return nil, 0, nil
+}
+func (f *fakeClient) DeleteWaitingFile(_ context.Context, _ string) error {
+	return nil
 }
 
 func TestAggregatorRatesAndPingCaching(t *testing.T) {
