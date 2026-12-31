@@ -67,16 +67,25 @@
             <span data-icon="theme-dark"></span>
           </button>
         </div>
+        <button type="button" id="btn-theme-cycle" class="util-pill util-icon-btn mobile-only-btn" aria-label="切换主题" title="切换主题">
+          <span data-icon="theme-system"></span>
+        </button>
         <button type="button" id="btn-privacy" class="util-pill util-icon-btn" aria-label="隐私打码" aria-pressed="false" title="隐私打码">
           <span data-icon="eye"></span>
         </button>
-        <button type="button" id="btn-refresh" class="util-pill util-icon-btn" aria-label="立即刷新" title="立即刷新">
+        <button type="button" class="util-pill util-icon-btn" data-view="logs" aria-label="日志" title="日志">
+          <span data-icon="logs"></span>
+        </button>
+        <button type="button" class="util-pill util-icon-btn" data-view="settings" aria-label="设置" title="设置">
+          <span data-icon="settings"></span>
+        </button>
+        <button type="button" id="btn-refresh" class="util-pill util-icon-btn desktop-only-btn" aria-label="立即刷新" title="立即刷新">
           <span data-icon="refresh"></span>
         </button>
       </div>
     </header>
 
-    <!-- Nav Pill Dock (centered over topbar on desktop, fixed bottom bar on mobile; outside .topbar to avoid backdrop-filter containing block) -->
+    <!-- Nav Pill Dock (4 core views: spacious on desktop topbar & mobile bottom bar) -->
     <nav class="nav-pills" id="nav-dock" aria-label="视图切换">
       <button type="button" class="nav-btn is-active" data-view="overview" aria-label="概览">
         <span class="nav-icon" data-icon="gauge"></span>
@@ -94,14 +103,6 @@
         <span class="nav-icon" data-icon="files"></span>
         <span class="nav-badge-dot" id="files-nav-dot" hidden></span>
         <span class="nav-label">文件</span>
-      </button>
-      <button type="button" class="nav-btn" data-view="logs" aria-label="日志">
-        <span class="nav-icon" data-icon="logs"></span>
-        <span class="nav-label">日志</span>
-      </button>
-      <button type="button" class="nav-btn" data-view="settings" aria-label="设置">
-        <span class="nav-icon" data-icon="settings"></span>
-        <span class="nav-label">设置</span>
       </button>
     </nav>
 
@@ -426,6 +427,20 @@
         <div class="page-wrap">
           <div class="page-header">
             <h1 class="page-title">设置</h1>
+          </div>
+
+          <div class="surface-card">
+            <div class="settings-row">
+              <div>
+                <h2 class="section-title">外观主题</h2>
+                <p class="section-sub">切换明亮、暗色或跟随系统偏好</p>
+              </div>
+              <div class="segmented" role="group" aria-label="外观主题">
+                <button type="button" class="seg-btn" data-theme-pref="system">跟随系统</button>
+                <button type="button" class="seg-btn" data-theme-pref="light">明亮</button>
+                <button type="button" class="seg-btn" data-theme-pref="dark">暗色</button>
+              </div>
+            </div>
           </div>
 
           <div class="surface-card">

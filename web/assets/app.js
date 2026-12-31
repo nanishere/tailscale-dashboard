@@ -64,7 +64,7 @@
 
   const dom = {
     shell: document.getElementById("app"),
-    navBtns: Array.from(document.querySelectorAll(".nav-btn")),
+    navBtns: Array.from(document.querySelectorAll("[data-view]")),
     views: {
       overview: document.getElementById("view-overview"),
       devices: document.getElementById("view-devices"),
@@ -1089,7 +1089,11 @@
 
   // Theme Switcher
   const THEME_PREFS_KEY = "ts_dash_theme";
+  const themeOrder = ["system", "light", "dark"];
+  const themeLabels = { system: "跟随系统", light: "明亮", dark: "暗色" };
+  const themeIcons = { system: "theme-system", light: "theme-light", dark: "theme-dark" };
   const themeBtns = Array.from(document.querySelectorAll("[data-theme-pref]"));
+  const btnThemeCycle = document.getElementById("btn-theme-cycle");
   const metaThemeColor = document.getElementById("meta-theme-color");
   const systemDarkMQ = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
   function loadThemePref() {
@@ -1101,14 +1105,26 @@
     document.documentElement.dataset.theme = isDark ? "dark" : "light";
     if (metaThemeColor) metaThemeColor.setAttribute("content", isDark ? "#090c10" : "#f4f5f7");
     themeBtns.forEach((b) => { const a = b.dataset.themePref === pref; b.classList.toggle("is-active", a); b.setAttribute("aria-pressed", String(a)); });
+    if (btnThemeCycle) {
+      btnThemeCycle.innerHTML = window.TSIcons.ui[themeIcons[pref]] || window.TSIcons.ui["theme-system"];
+      btnThemeCycle.title = `主题：${themeLabels[pref]}`;
+    }
   }
   let currentThemePref = loadThemePref();
   applyTheme(currentThemePref);
-  themeBtns.forEach((btn) => btn.addEventListener("click", () => {
-    currentThemePref = btn.dataset.themePref || "system";
+  function setThemePref(pref) {
+    currentThemePref = pref;
     try { localStorage.setItem(THEME_PREFS_KEY, currentThemePref); } catch { /* ignore */ }
     applyTheme(currentThemePref);
-  }));
+  }
+  themeBtns.forEach((btn) => btn.addEventListener("click", () => setThemePref(btn.dataset.themePref || "system")));
+  if (btnThemeCycle) {
+    btnThemeCycle.addEventListener("click", () => {
+      const next = themeOrder[(themeOrder.indexOf(currentThemePref) + 1) % themeOrder.length];
+      setThemePref(next);
+      showToast(`主题已切换：${themeLabels[next]}`);
+    });
+  }
   if (systemDarkMQ?.addEventListener) systemDarkMQ.addEventListener("change", () => { if (currentThemePref === "system") applyTheme("system"); });
 
   // Init
