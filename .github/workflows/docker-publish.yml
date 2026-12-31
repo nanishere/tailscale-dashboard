@@ -6,9 +6,21 @@ on:
       - main
     tags:
       - "v*"
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+      - ".env.example"
+      - ".gitignore"
   pull_request:
     branches:
       - main
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+      - ".env.example"
+      - ".gitignore"
   workflow_dispatch:
 
 jobs:

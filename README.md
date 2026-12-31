@@ -55,39 +55,34 @@ TailMesh 是一个单容器部署的 Tailscale 监控面板，附带 Taildrop �
 | `TS_MOCK` | 空 | 设为 `1` 时启用内置脱敏演示数据 |
 | `TS_MOCK_FILE` | 空 | 指定本地脱敏 JSON 文件作为演示数据 |
 
-## 群晖 NAS 部署
+## Docker 部署
 
-### 1. 找到 `tailscaled.sock` 所在目录
+### 1. 确认 `tailscaled.sock` 所在目录
 
-如果 Tailscale 跑在名为 `tailscale` 的 Docker 容器里，先在 SSH 里查看它的挂载点：
+- 宿主机直接安装的 Tailscale，socket 目录通常是 `/var/run/tailscale`。
+- Docker 容器运行的 Tailscale，可以先查看它的挂载点：
 
 ```bash
 docker inspect tailscale --format '{{json .Mounts}}'
 ```
 
-确认宿主机上包含 `tailscaled.sock` 的目录，例如 `/volume1/docker/tailscale/run`。`docker-compose.yml` 挂载的是父目录而不是单个 `.sock` 文件，这样 `tailscale` 容器重启导致 inode 变化后，面板不会断连。
+确认宿主机上包含 `tailscaled.sock` 的目录（例如 `/var/run/tailscale` 或容器映射到宿主机的 run 目录）。`docker-compose.yml` 挂载的是父目录而不是单个 `.sock` 文件，这样 `tailscale` 重启导致 inode 变化后，面板不会断连。如果 `tailscale` 容器没有把 socket 目录映射到宿主机，先在它的 compose 文件里加上对应 volume 并重启。
 
-如果 `tailscale` 容器目前没有把 socket 目录映射出来，先在它的 compose 文件里加上对应 volume 并重启 `tailscale`。
+使用 Cloud API v2 模式时，可以直接跳过 socket 目录和权限检查，在 `.env` 里填写 `TS_API_KEY`，并注释掉 `docker-compose.yml` 中挂载 socket 目录的那一行。
 
 ### 2. 检查目录与 socket 权限
 
-镜像默认以 `UID 1000 / GID 1000` 运行。先看一下目录和文件权限：
+镜像默认以 `UID 1000 / GID 1000` 运行。查看目标目录和 socket 的权限：
 
 ```bash
-ls -la /volume1/docker/tailscale/run/
+ls -la /var/run/tailscale/
 ```
 
-群晖上常见的情况是 `tailscaled.sock` 本身是 `srw-rw-rw-`，但父目录因为群晖 ACL 显示为 `d---------+`，导致容器里的 `1000:1000` 进不去目录并报 `无法读取本机 Tailscale 状态`。给父目录放开遍历权限即可：
-
-```bash
-chmod 755 /volume1/docker/tailscale/run
-```
-
-如果 `tailscaled.sock` 本身是 `srw------- root:root`，可以先尝试用 `group_add` 授予读权限；实在不行再在仅只读挂载（`:ro`）的前提下取消 `docker-compose.yml` 中 `user: "0:0"` 的注释。
+如果 `tailscaled.sock` 是 `srw------- root:root`，可以先尝试用 `group_add` 授予读权限；实在不行再在仅只读挂载（`:ro`）的前提下取消 `docker-compose.yml` 中 `user: "0:0"` 的注释。在群晖等带 ACL 的 NAS 上，如果 `tailscaled.sock` 本身是 `srw-rw-rw-` 但父目录显示为 `d---------+`，执行 `chmod 755 <socket目录>` 放开遍历权限即可。
 
 ### 3. 启动服务
 
-仓库配置了 `.github/workflows/docker-publish.yml`，推送到 `main` 或打 `v*` 标签会自动构建 `linux/amd64` 和 `linux/arm64` 镜像到 Docker Hub。复制 `.env.example` 为 `.env`，填入你的镜像名和 socket 目录后启动：
+仓库配置了 `.github/workflows/docker-publish.yml`，代码推送到 `main` 或打 `v*` 标签会自动构建 `linux/amd64` 和 `linux/arm64` 镜像到 Docker Hub（仅修改文档或示例配置不会触发构建）。复制 `.env.example` 为 `.env`，按需修改 `TS_DASHBOARD_IMAGE` 和 `TS_SOCKET_DIR` 后启动：
 
 ```bash
 cp .env.example .env
@@ -98,7 +93,7 @@ docker compose up -d
 docker compose logs -f
 ```
 
-如果想在本地从源码构建，取消 `docker-compose.yml` 中 `build: .` 的注释，再执行：
+如果想从源码本地构建，取消 `docker-compose.yml` 中 `build: .` 的注释，再执行：
 
 ```bash
 docker compose up -d --build
@@ -109,8 +104,6 @@ docker compose up -d --build
 ```bash
 curl http://127.0.0.1:5253/healthz
 ```
-
-使用 Cloud API v2 模式时，在 `.env` 里填写 `TS_API_KEY`，并注释掉 `docker-compose.yml` 中挂载 socket 目录的那一行。
 
 ## Lucky 反向代理与访问安全
 
