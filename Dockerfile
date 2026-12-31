@@ -23,6 +23,6 @@ EXPOSE 5253
 USER 1000:1000
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD sh -c 'PORT=${LISTEN_ADDR##*:}; wget -q -O /dev/null "http://127.0.0.1:${PORT:-5253}/healthz" || exit 1'
+  CMD sh -c 'HOST=${LISTEN_ADDR%:*}; PORT=${LISTEN_ADDR##*:}; case "$HOST" in ""|"0.0.0.0"|"::"|"[::]") HOST="127.0.0.1";; esac; wget -q -O /dev/null "http://${HOST}:${PORT:-5253}/healthz" || exit 1'
 
 ENTRYPOINT ["/usr/local/bin/tailscale-dashboard"]

@@ -1404,6 +1404,7 @@ select:focus-visible,
 .line-relay { border-top: 2px dashed var(--amber); }
 .line-peer-relay { border-top: 2px dashed var(--indigo); }
 .line-offline { border-top: 2px dotted var(--offline); }
+.legend-diamond { width: 7px; height: 7px; background: var(--indigo); transform: rotate(45deg); border-radius: 1px; display: inline-block; margin: 0 2px; }
 .legend-hint { color: var(--text-muted); font-size: 11px; }
 
 .topo-tooltip {

@@ -176,8 +176,9 @@
 
   window.TSIcons.hydrateIcons(document);
 
-  const topo = new window.TopologyRenderer(dom.topoCanvas, dom.topoTooltip, (node, isSelf) => {
-    openPopover(node, isSelf);
+  const topo = new window.TopologyRenderer(dom.topoCanvas, dom.topoTooltip, (node, isSelf, isStun) => {
+    if (isStun) openSTUNPopover(node);
+    else openPopover(node, isSelf);
   });
 
   function esc(str) {
@@ -459,6 +460,45 @@
     dom.popoverBody.querySelectorAll("[data-pop-copy]").forEach((btn) => {
       btn.addEventListener("click", () => copyText(btn.getAttribute("data-pop-copy"), btn.getAttribute("data-pop-label") || "内容", btn));
     });
+    dom.popover.dataset.open = "true";
+    dom.popover.setAttribute("aria-hidden", "false");
+    dom.popoverClose.focus();
+  }
+
+  function openSTUNPopover(node) {
+    state.lastPopoverTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dom.popoverOs.className = "inbox-file-icon stun-icon";
+    dom.popoverOs.innerHTML = window.TSIcons.ui.server;
+    dom.popoverTitle.textContent = node.regionName || node.regionCode || `Region ${node.regionId}`;
+    dom.popoverTitle.classList.add("privacy-target");
+    dom.popoverSub.textContent = `${node.hostName}:${node.port}`;
+    dom.popoverSub.classList.add("privacy-target");
+
+    const statusText = node.status === "ok" && typeof node.latencyMs === "number"
+      ? `${node.latencyMs.toFixed(1)} ms`
+      : node.status === "probing"
+      ? "测速中"
+      : node.status === "timeout"
+      ? "超时"
+      : "未探测";
+
+    const items = [
+      { label: "区域代码", val: `${node.regionCode || "-"} (#${node.regionId})` },
+      { label: "类型", val: node.stunOnly ? "STUNOnly" : "DERP+STUN" },
+      { label: "状态 / 延迟", val: statusText },
+      { label: "探测方式", val: node.probeVia || "-" },
+      { label: "节点地址", val: `${node.hostName}:${node.port}`, full: true },
+    ];
+    if (node.checkedAt) {
+      items.push({ label: "最近检测", val: formatClock(node.checkedAt), full: true });
+    }
+
+    dom.popoverBody.innerHTML = items.map((it) => `
+      <div class="detail-item ${it.full ? "popover-full" : ""}">
+        <span class="detail-label">${esc(it.label)}</span>
+        <span class="detail-val">${esc(it.val)}</span>
+      </div>`).join("");
+
     dom.popover.dataset.open = "true";
     dom.popover.setAttribute("aria-hidden", "false");
     dom.popoverClose.focus();
@@ -1066,7 +1106,7 @@
       dom.overviewStunItems.innerHTML = `<span class="stun-strip-empty">未配置自定义节点</span>`;
       return;
     }
-    dom.overviewStunItems.innerHTML = state.stunNodes.slice(0, 3).map((n) => {
+    dom.overviewStunItems.innerHTML = state.stunNodes.slice(0, 4).map((n) => {
       const val = n.status === "ok" && typeof n.latencyMs === "number"
         ? `${n.latencyMs < 10 ? n.latencyMs.toFixed(1) : Math.round(n.latencyMs)} ms`
         : n.status === "timeout" ? "超时" : "--";
@@ -1079,6 +1119,7 @@
     renderSTUNInto(dom.devicesStunCount, dom.devicesStunList);
     renderSTUNInto(dom.settingsStunCount, dom.settingsStunList);
     renderOverviewSTUNStrip();
+    topo.setSTUNNodes(state.stunNodes);
   }
 
   async function fetchSTUN() {
@@ -1152,7 +1193,10 @@
   });
 
   dom.btnPingAll.addEventListener("click", () => triggerPingAll(false));
-  dom.btnTopoPing.addEventListener("click", () => triggerPingAll(false));
+  dom.btnTopoPing.addEventListener("click", () => {
+    triggerPingAll(false);
+    if (state.caps.stun && state.stunNodes.length) probeSTUN(true);
+  });
   dom.btnSettingsPingNow.addEventListener("click", () => triggerPingAll(false));
   dom.btnTopoZoomIn.addEventListener("click", () => topo.zoomBy(1.2));
   dom.btnTopoZoomOut.addEventListener("click", () => topo.zoomBy(0.82));

@@ -106,4 +106,101 @@ func TestSTUNFilterAndRealUDPProbe(t *testing.T) {
 	if probed.Nodes[0].Status != "ok" || probed.Nodes[0].LatencyMs == nil {
 		t.Fatalf("expected ok probe result with latency, got %+v", probed.Nodes[0])
 	}
+	if probed.Nodes[0].ProbeVia != "stun-v4" {
+		t.Fatalf("expected ProbeVia stun-v4, got %q", probed.Nodes[0].ProbeVia)
+	}
+}
+
+func TestSTUNExplicitIPv4AndTCPFallback(t *testing.T) {
+	// STUN responder bound to 127.0.0.1 for explicit IPv4 preference test.
+	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	go func() {
+		buf := make([]byte, 512)
+		for {
+			n, addr, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			if n < 20 {
+				continue
+			}
+			resp := make([]byte, 20)
+			binary.BigEndian.PutUint16(resp[0:2], stunBindingSuccess)
+			binary.BigEndian.PutUint16(resp[2:4], 0)
+			binary.BigEndian.PutUint32(resp[4:8], stunMagicCookie)
+			copy(resp[8:20], buf[8:20])
+			_, _ = pc.WriteTo(resp, addr)
+		}
+	}()
+	udpPort := pc.LocalAddr().(*net.UDPAddr).Port
+
+	// TCP listener bound to 127.0.0.1 for STUNPort=-1 DERP TCP fallback test.
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	tcpPort := ln.Addr().(*net.TCPAddr).Port
+
+	client := &fakeDERPClient{
+		dm: &tailscale.DERPMapResponse{
+			Regions: map[string]tailscale.DERPRegion{
+				"901": {
+					RegionID:   901,
+					RegionCode: "gz",
+					RegionName: "Guangzhou STUN",
+					Nodes: []tailscale.DERPNode{{
+						Name:     "901a",
+						RegionID: 901,
+						HostName: "invalid.nonexistent.local",
+						IPv4:     "127.0.0.1",
+						STUNPort: udpPort,
+						STUNOnly: true,
+					}},
+				},
+				"902": {
+					RegionID:   902,
+					RegionCode: "kr2",
+					RegionName: "Korea Relay 2",
+					Nodes: []tailscale.DERPNode{{
+						Name:     "902a",
+						RegionID: 902,
+						HostName: "invalid.nonexistent.local",
+						IPv4:     "127.0.0.1",
+						STUNPort: -1,
+						DERPPort: tcpPort,
+						STUNOnly: false,
+					}},
+				},
+			},
+		},
+	}
+
+	svc := NewSTUNService(client, false, nil)
+	res, err := svc.ProbeAll(context.Background())
+	if err != nil {
+		t.Fatalf("ProbeAll error: %v", err)
+	}
+	if len(res.Nodes) != 2 {
+		t.Fatalf("expected 2 nodes, got %d", len(res.Nodes))
+	}
+	if res.Nodes[0].Status != "ok" || res.Nodes[0].ProbeVia != "stun-v4" {
+		t.Fatalf("expected node 901 ok via stun-v4, got %+v", res.Nodes[0])
+	}
+	if res.Nodes[1].Status != "ok" || res.Nodes[1].ProbeVia != "derp-tcp" {
+		t.Fatalf("expected node 902 ok via derp-tcp, got %+v", res.Nodes[1])
+	}
 }

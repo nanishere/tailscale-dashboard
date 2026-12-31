@@ -16,6 +16,16 @@
     return Math.min(0.88, 0.80 + (ms - 200) / 800);
   }
 
+  function stunToNormRadius(node, isMobile) {
+    const inner = isMobile ? 0.34 : 0.28;
+    if (node.status !== "ok" || typeof node.latencyMs !== "number") return 0.94;
+    const ms = node.latencyMs;
+    if (ms <= 10) return inner + (ms / 10) * 0.08;
+    if (ms <= 50) return 0.36 + ((ms - 10) / 40) * 0.20;
+    if (ms <= 200) return 0.56 + ((ms - 50) / 150) * 0.24;
+    return Math.min(0.88, 0.80 + (ms - 200) / 800);
+  }
+
   function hashAngle(str) {
     let h = 2166136261;
     for (let i = 0; i < str.length; i++) {
@@ -60,6 +70,7 @@
       this.onSelectNode = onSelectNode;
 
       this.data = null;
+      this.stunNodes = [];
       this.privacy = false;
       this.nodes = [];
       this.hoveredId = null;
@@ -174,7 +185,7 @@
       const endDrag = (e) => {
         if (this.dragging && !this.dragMoved) {
           const hit = this.hitTest(e.clientX, e.clientY);
-          if (hit && this.onSelectNode) this.onSelectNode(hit.raw, hit.isSelf);
+          if (hit && this.onSelectNode) this.onSelectNode(hit.raw, hit.isSelf, hit.kind === "stun");
         }
         this.dragging = false;
       };
@@ -234,6 +245,12 @@
       if (this.visible && this.reducedMotion) this.render();
     }
 
+    setSTUNNodes(nodes) {
+      this.stunNodes = Array.isArray(nodes) ? nodes : [];
+      this.layoutNodes();
+      if (this.visible && this.reducedMotion) this.render();
+    }
+
     zoomBy(factor) {
       this.zoom = Math.max(0.65, Math.min(2.2, this.zoom * factor));
       if (this.visible && this.reducedMotion) this.render();
@@ -260,19 +277,22 @@
     }
 
     layoutNodes() {
-      if (!this.data) {
+      const peers = this.data?.peers || [];
+      const stuns = this.stunNodes || [];
+      if (!peers.length && !stuns.length) {
         this.nodes = [];
         return;
       }
-      const peers = this.data.peers || [];
-      const count = peers.length;
+      const total = peers.length + stuns.length;
       const isMobile = this.width <= 780;
+      const step = 360 / Math.max(total, 1);
 
-      this.nodes = peers.map((peer, idx) => {
-        const base = -140 + idx * (360 / Math.max(count, 1));
+      const peerItems = peers.map((peer, idx) => {
+        const base = -140 + idx * step;
         const jitter = (hashAngle(peer.id || peer.hostName) % 12) - 6;
         return {
           id: peer.id,
+          kind: "peer",
           raw: peer,
           isSelf: false,
           normR: latencyToNormRadius(peer, isMobile),
@@ -283,6 +303,25 @@
           h: isMobile ? 28 : 31,
         };
       });
+
+      const stunItems = stuns.map((s, idx) => {
+        const base = -140 + (peers.length + idx) * step;
+        const jitter = (hashAngle(s.key || s.regionCode || s.regionName) % 10) - 5;
+        return {
+          id: `stun:${s.key || s.regionId}`,
+          kind: "stun",
+          raw: s,
+          isSelf: false,
+          normR: stunToNormRadius(s, isMobile),
+          angle: ((base + jitter) * Math.PI) / 180,
+          sx: 0,
+          sy: 0,
+          w: isMobile ? 104 : 132,
+          h: isMobile ? 28 : 31,
+        };
+      });
+
+      this.nodes = peerItems.concat(stunItems);
     }
 
     startLoop() {
@@ -401,11 +440,20 @@
         ctx.fillText(mark.label, lx, ly);
       }
 
-      // Compute peer capsule dimensions & positions before separation
+      // Compute peer & STUN capsule dimensions & positions before separation
       for (const n of this.nodes) {
+        const isStun = n.kind === "stun";
         const p = n.raw;
-        const name = this.privacy ? "••••" : p.hostName;
-        const lat = !p.online
+        const name = this.privacy ? "••••" : isStun ? (p.regionCode || p.regionName || `#${p.regionId}`) : p.hostName;
+        const lat = isStun
+          ? p.status === "ok" && typeof p.latencyMs === "number"
+            ? `${p.latencyMs < 10 ? p.latencyMs.toFixed(1) : Math.round(p.latencyMs)} ms`
+            : p.status === "probing"
+            ? "测速中"
+            : p.status === "timeout"
+            ? "超时"
+            : "--"
+          : !p.online
           ? "离线"
           : p.connectionType === "online"
           ? "在线"
@@ -481,24 +529,33 @@
 
       // 4. Radial connection lines + moving signal pulses
       for (const n of this.nodes) {
+        const isStun = n.kind === "stun";
         const p = n.raw;
-        const color = this.connColor(p.connectionType, tk);
+        const isActive = isStun ? p.status === "ok" : p.online;
+        const color = isStun
+          ? p.status === "timeout"
+            ? tk.amber
+            : p.status === "ok"
+            ? tk.indigo
+            : tk.offline
+          : this.connColor(p.connectionType, tk);
         ctx.save();
         ctx.beginPath();
         ctx.moveTo(cx, cy);
         ctx.lineTo(n.sx, n.sy);
         ctx.strokeStyle = color;
-        ctx.globalAlpha = p.online ? (this.hoveredId === n.id ? 0.95 : 0.52) : 0.28;
+        ctx.globalAlpha = isActive ? (this.hoveredId === n.id ? 0.95 : 0.52) : (isStun && p.status === "timeout" ? 0.45 : 0.28);
         ctx.lineWidth = this.hoveredId === n.id ? 2 : 1.25;
-        if (p.connectionType === "relay") ctx.setLineDash([5, 5]);
+        if (isStun) ctx.setLineDash([4, 4]);
+        else if (p.connectionType === "relay") ctx.setLineDash([5, 5]);
         else if (p.connectionType === "peer-relay") ctx.setLineDash([3, 4]);
         else if (!p.online) ctx.setLineDash([2, 5]);
         ctx.stroke();
 
-        if (p.online && !this.reducedMotion) {
+        if (isActive && !this.reducedMotion) {
           ctx.setLineDash([]);
-          const speed = p.connectionType === "direct" ? 0.45 : 0.26;
-          const phase = (this.t * speed + hashAngle(p.id) / 360) % 1;
+          const speed = isStun ? 0.30 : p.connectionType === "direct" ? 0.45 : 0.26;
+          const phase = (this.t * speed + hashAngle(n.id) / 360) % 1;
           ctx.fillStyle = color;
           ctx.globalAlpha = Math.sin(phase * Math.PI) * 0.95;
           ctx.beginPath();
@@ -549,10 +606,18 @@
       ctx.fillStyle = tk.textPrimary;
       ctx.fillText(selfName, cx, selfY + 10.5);
 
-      // 6. Peer Pill Capsules
+      // 6. Peer & STUN Pill Capsules
       for (const n of this.nodes) {
+        const isStun = n.kind === "stun";
         const p = n.raw;
-        const color = this.connColor(p.connectionType, tk);
+        const isActive = isStun ? p.status === "ok" : p.online;
+        const color = isStun
+          ? p.status === "timeout"
+            ? tk.amber
+            : p.status === "ok"
+            ? tk.indigo
+            : tk.offline
+          : this.connColor(p.connectionType, tk);
         const isHover = this.hoveredId === n.id;
 
         const x0 = n.sx - n.w / 2;
@@ -562,31 +627,40 @@
         ctx.shadowColor = isHover ? color : isLight ? "rgba(15, 23, 42, 0.08)" : "rgba(0, 0, 0, 0.4)";
         ctx.shadowBlur = isHover ? 16 : 10;
         drawRoundedRect(ctx, x0, y0, n.w, n.h, 999);
-        ctx.fillStyle = p.online ? tk.surface : tk.surfaceOffline;
+        ctx.fillStyle = isActive || (isStun && p.status === "timeout") ? tk.surface : tk.surfaceOffline;
         ctx.fill();
         ctx.restore();
 
         drawRoundedRect(ctx, x0, y0, n.w, n.h, 999);
-        ctx.strokeStyle = isHover ? color : p.online ? color : tk.borderStrong;
-        ctx.globalAlpha = isHover ? 1 : p.online ? 0.65 : 0.7;
+        ctx.strokeStyle = isHover ? color : isActive || (isStun && p.status === "timeout") ? color : tk.borderStrong;
+        ctx.globalAlpha = isHover ? 1 : isActive ? 0.65 : 0.7;
         ctx.lineWidth = isHover ? 1.6 : 1.1;
         ctx.stroke();
         ctx.globalAlpha = 1;
 
-        ctx.beginPath();
-        ctx.arc(x0 + 12, n.sy, 3.2, 0, Math.PI * 2);
-        ctx.fillStyle = color;
-        ctx.fill();
+        if (isStun) {
+          ctx.save();
+          ctx.translate(x0 + 12, n.sy);
+          ctx.rotate(Math.PI / 4);
+          ctx.fillStyle = color;
+          ctx.fillRect(-3, -3, 6, 6);
+          ctx.restore();
+        } else {
+          ctx.beginPath();
+          ctx.arc(x0 + 12, n.sy, 3.2, 0, Math.PI * 2);
+          ctx.fillStyle = color;
+          ctx.fill();
+        }
 
         ctx.font = `600 ${isMobile ? 10.5 : 11.5}px ${tk.fontSans}`;
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
-        ctx.fillStyle = p.online ? tk.textPrimary : tk.textMuted;
+        ctx.fillStyle = isActive || (isStun && p.status === "timeout") ? tk.textPrimary : tk.textMuted;
         ctx.fillText(n._labelName, x0 + 21, n.sy + 0.5);
 
         ctx.font = `600 ${isMobile ? 10 : 10.5}px ${tk.fontMono}`;
         ctx.textAlign = "right";
-        ctx.fillStyle = p.online ? color : tk.textMuted;
+        ctx.fillStyle = isActive || (isStun && p.status === "timeout") ? color : tk.textMuted;
         ctx.fillText(n._labelLat, x0 + n.w - 11, n.sy + 0.5);
       }
 
@@ -626,24 +700,42 @@
         return;
       }
 
-      const name = this.privacy ? "••••••" : String(hit.raw.hostName || "");
-      const ip = this.privacy ? "100.•••.•••.•••" : String(hit.raw.ip || "");
-      let detail = "本机";
-      if (!hit.isSelf) {
-        if (!hit.raw.online) {
-          detail = "离线";
-        } else if (hit.raw.connectionType === "online") {
-          detail = "在线";
-        } else {
-          const lat = typeof hit.raw.latencyMs === "number"
-            ? `${hit.raw.latencyMs.toFixed(1)} ms`
-            : hit.raw.pingStatus === "pinging"
-            ? "测速中"
-            : hit.raw.pingStatus === "timeout"
-            ? "超时"
-            : "未测";
-          detail = `${hit.raw.via || ""} · ${lat}`;
+      let name = "";
+      let subText = "";
+      if (hit.kind === "stun") {
+        const s = hit.raw;
+        name = this.privacy ? "••••••" : `${s.regionName || s.regionCode || `Region ${s.regionId}`}${s.regionCode ? ` (${s.regionCode})` : ""}`;
+        const kindLabel = s.stunOnly ? "STUNOnly" : "DERP+STUN";
+        const addrLabel = this.privacy ? "•••:•••" : `${s.hostName}:${s.port}`;
+        const lat = s.status === "ok" && typeof s.latencyMs === "number"
+          ? `${s.latencyMs.toFixed(1)} ms${s.probeVia ? ` (${s.probeVia})` : ""}`
+          : s.status === "probing"
+          ? "测速中"
+          : s.status === "timeout"
+          ? "超时"
+          : "未测";
+        subText = `${kindLabel} · ${addrLabel} · ${lat}`;
+      } else {
+        name = this.privacy ? "••••••" : String(hit.raw.hostName || "");
+        const ip = this.privacy ? "100.•••.•••.•••" : String(hit.raw.ip || "");
+        let detail = "本机";
+        if (!hit.isSelf) {
+          if (!hit.raw.online) {
+            detail = "离线";
+          } else if (hit.raw.connectionType === "online") {
+            detail = "在线";
+          } else {
+            const lat = typeof hit.raw.latencyMs === "number"
+              ? `${hit.raw.latencyMs.toFixed(1)} ms`
+              : hit.raw.pingStatus === "pinging"
+              ? "测速中"
+              : hit.raw.pingStatus === "timeout"
+              ? "超时"
+              : "未测";
+            detail = `${hit.raw.via || ""} · ${lat}`;
+          }
         }
+        subText = `${ip} · ${detail}`;
       }
 
       if (prevHovered !== hit.id) {
@@ -653,7 +745,7 @@
         titleEl.appendChild(strongEl);
         const subEl = document.createElement("div");
         subEl.className = "topo-tooltip-sub";
-        subEl.textContent = `${ip} · ${detail}`;
+        subEl.textContent = subText;
         this.tooltip.replaceChildren(titleEl, subEl);
         if (this.reducedMotion && this.visible) this.render();
       }
