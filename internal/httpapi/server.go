@@ -97,7 +97,19 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePingAll(w http.ResponseWriter, r *http.Request) {
-	view, err := s.agg.TriggerPingAll(r.Context())
+	var (
+		view *service.DashboardView
+		err  error
+	)
+	if id := strings.TrimSpace(r.URL.Query().Get("id")); id != "" {
+		view, err = s.agg.TriggerPingOne(r.Context(), id)
+		if errors.Is(err, service.ErrPeerNotFound) {
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": "未找到该设备。"})
+			return
+		}
+	} else {
+		view, err = s.agg.TriggerPingAll(r.Context())
+	}
 	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
 			"error": "测速暂不可用，请确认 tailscaled 正在运行。",
@@ -128,7 +140,19 @@ func (s *Server) handleSTUNList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSTUNProbe(w http.ResponseWriter, r *http.Request) {
-	view, err := s.stun.ProbeAll(r.Context())
+	var (
+		view *service.STUNListView
+		err  error
+	)
+	if key := strings.TrimSpace(r.URL.Query().Get("key")); key != "" {
+		view, err = s.stun.ProbeOne(r.Context(), key)
+		if errors.Is(err, service.ErrSTUNNotFound) {
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": "未找到该 STUN/DERP 节点。"})
+			return
+		}
+	} else {
+		view, err = s.stun.ProbeAll(r.Context())
+	}
 	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
 			"error": "STUN 探测失败，请确认 tailscaled 正在运行。",

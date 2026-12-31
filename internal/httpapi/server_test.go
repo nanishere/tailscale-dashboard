@@ -6,6 +6,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -85,5 +86,40 @@ func TestDashboardAndSecurityHeaders(t *testing.T) {
 	srv.ServeHTTP(upRec, upReq)
 	if upRec.Code != http.StatusOK {
 		t.Fatalf("reversed multipart upload failed: %d %s", upRec.Code, upRec.Body.String())
+	}
+
+	// Verify single-peer ping endpoint (ok + 404).
+	pReq := httptest.NewRequest(http.MethodPost, "/api/ping?id="+url.QueryEscape(parsed.Peers[0].ID), nil)
+	pRec := httptest.NewRecorder()
+	srv.ServeHTTP(pRec, pReq)
+	if pRec.Code != http.StatusOK {
+		t.Fatalf("single peer ping failed: %d %s", pRec.Code, pRec.Body.String())
+	}
+	pMissing := httptest.NewRequest(http.MethodPost, "/api/ping?id=does-not-exist", nil)
+	pMissingRec := httptest.NewRecorder()
+	srv.ServeHTTP(pMissingRec, pMissing)
+	if pMissingRec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown peer, got %d", pMissingRec.Code)
+	}
+
+	// Verify single-STUN probe endpoint (ok + 404).
+	sListReq := httptest.NewRequest(http.MethodGet, "/api/stun", nil)
+	sListRec := httptest.NewRecorder()
+	srv.ServeHTTP(sListRec, sListReq)
+	var stunList service.STUNListView
+	if err := json.Unmarshal(sListRec.Body.Bytes(), &stunList); err != nil || len(stunList.Nodes) == 0 {
+		t.Fatalf("expected mock stun nodes, got %+v err=%v", stunList, err)
+	}
+	sReq := httptest.NewRequest(http.MethodPost, "/api/stun/probe?key="+url.QueryEscape(stunList.Nodes[0].Key), nil)
+	sRec := httptest.NewRecorder()
+	srv.ServeHTTP(sRec, sReq)
+	if sRec.Code != http.StatusOK {
+		t.Fatalf("single stun probe failed: %d %s", sRec.Code, sRec.Body.String())
+	}
+	sMissing := httptest.NewRequest(http.MethodPost, "/api/stun/probe?key=missing", nil)
+	sMissingRec := httptest.NewRecorder()
+	srv.ServeHTTP(sMissingRec, sMissing)
+	if sMissingRec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown stun node, got %d", sMissingRec.Code)
 	}
 }

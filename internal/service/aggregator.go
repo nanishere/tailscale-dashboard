@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/netip"
@@ -12,6 +13,9 @@ import (
 
 	"tailscale-dashboard/internal/tailscale"
 )
+
+// ErrPeerNotFound is returned when a requested peer ID is absent from the current status.
+var ErrPeerNotFound = errors.New("peer not found")
 
 const (
 	pingCacheTTL       = 30 * time.Second
@@ -196,6 +200,32 @@ func (a *Aggregator) TriggerPingAll(ctx context.Context) (*DashboardView, error)
 		}
 	}
 
+	view, _ := a.buildView(status)
+	return view, nil
+}
+
+// TriggerPingOne forces an immediate ping for a single online peer identified by peerID.
+func (a *Aggregator) TriggerPingOne(ctx context.Context, peerID string) (*DashboardView, error) {
+	status, err := a.client.Status(ctx)
+	if err != nil {
+		return nil, err
+	}
+	peer, ok := status.Peer[peerID]
+	if !ok {
+		return nil, ErrPeerNotFound
+	}
+	if a.caps.Ping && peer.Online {
+		if ip := firstIPv4(peer.TailscaleIPs); ip != "" {
+			done := a.schedulePings([]string{ip}, true)
+			timer := time.NewTimer(pingAllMaxWait)
+			defer timer.Stop()
+			select {
+			case <-done:
+			case <-timer.C:
+			case <-ctx.Done():
+			}
+		}
+	}
 	view, _ := a.buildView(status)
 	return view, nil
 }

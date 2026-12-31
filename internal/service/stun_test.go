@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"testing"
@@ -202,5 +203,69 @@ func TestSTUNExplicitIPv4AndTCPFallback(t *testing.T) {
 	}
 	if res.Nodes[1].Status != "ok" || res.Nodes[1].ProbeVia != "derp-tcp" {
 		t.Fatalf("expected node 902 ok via derp-tcp, got %+v", res.Nodes[1])
+	}
+}
+
+func TestSTUNProbeOneAndNotFound(t *testing.T) {
+	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	go func() {
+		buf := make([]byte, 512)
+		for {
+			n, addr, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			if n < 20 {
+				continue
+			}
+			resp := make([]byte, 20)
+			binary.BigEndian.PutUint16(resp[0:2], stunBindingSuccess)
+			binary.BigEndian.PutUint16(resp[2:4], 0)
+			binary.BigEndian.PutUint32(resp[4:8], stunMagicCookie)
+			copy(resp[8:20], buf[8:20])
+			_, _ = pc.WriteTo(resp, addr)
+		}
+	}()
+	udpPort := pc.LocalAddr().(*net.UDPAddr).Port
+
+	client := &fakeDERPClient{
+		dm: &tailscale.DERPMapResponse{
+			Regions: map[string]tailscale.DERPRegion{
+				"900": {
+					RegionID:   900,
+					RegionCode: "gz",
+					RegionName: "Guangzhou STUN",
+					Nodes:      []tailscale.DERPNode{{Name: "900a", RegionID: 900, HostName: "127.0.0.1", STUNPort: udpPort, STUNOnly: true}},
+				},
+				"904": {
+					RegionID:   904,
+					RegionCode: "hk",
+					RegionName: "Hong Kong STUN",
+					Nodes:      []tailscale.DERPNode{{Name: "904a", RegionID: 904, HostName: "127.0.0.1", STUNPort: udpPort, STUNOnly: true}},
+				},
+			},
+		},
+	}
+
+	svc := NewSTUNService(client, false, nil)
+	list, err := svc.GetNodes(context.Background())
+	if err != nil || len(list.Nodes) != 2 {
+		t.Fatalf("expected 2 nodes, got %+v err=%v", list, err)
+	}
+
+	if _, err := svc.ProbeOne(context.Background(), "nonexistent"); !errors.Is(err, ErrSTUNNotFound) {
+		t.Fatalf("expected ErrSTUNNotFound, got %v", err)
+	}
+
+	res, err := svc.ProbeOne(context.Background(), list.Nodes[0].Key)
+	if err != nil {
+		t.Fatalf("ProbeOne error: %v", err)
+	}
+	if res.Nodes[0].Status != "ok" || res.Nodes[1].Status != "idle" {
+		t.Fatalf("expected only first node probed, got %+v", res.Nodes)
 	}
 }

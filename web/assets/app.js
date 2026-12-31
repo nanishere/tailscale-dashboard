@@ -671,6 +671,7 @@
             <span class="row-right">
               ${p.online ? signalHTML(p) : `<span class="row-offline-label">离线</span>`}
               <span class="copy-group">
+                ${p.online && state.caps.ping ? `<button type="button" class="copy-chip ping-one-btn" data-ping-peer="${esc(p.id)}" title="单独测速" aria-label="测速 ${esc(p.hostName)}"><span class="copy-chip-icon">${window.TSIcons.ui.radar}</span><span>测速</span></button>` : ""}
                 ${copyChipHTML(p.ip, "IP", "IP", `复制 ${p.hostName} IP`)}
                 ${p.dnsName ? copyChipHTML(p.dnsName, "MagicDNS", "DNS", `复制 ${p.hostName} MagicDNS`) : ""}
               </span>
@@ -693,6 +694,13 @@
     if (nextDevicesHTML === state.lastDevicesHTML) return;
     state.lastDevicesHTML = nextDevicesHTML;
     dom.deviceList.innerHTML = nextDevicesHTML;
+
+    dom.deviceList.querySelectorAll("[data-ping-peer]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        triggerPingOne(btn.getAttribute("data-ping-peer"), btn);
+      });
+    });
 
     dom.deviceList.querySelectorAll("[data-copy]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
@@ -757,6 +765,30 @@
       dom.liveDot.classList.add("is-error");
       dom.errorBannerText.textContent = err.message || "无法连接后端服务";
       dom.errorBanner.hidden = false;
+    }
+  }
+
+  async function triggerPingOne(peerId, btn) {
+    if (!peerId || !state.caps.ping) return;
+    if (btn) { btn.disabled = true; btn.classList.add("is-spinning"); }
+    try {
+      const res = await fetch(`/api/ping?id=${encodeURIComponent(peerId)}`, { method: "POST" });
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload.error || "测速失败");
+      renderAll(payload);
+      const p = (payload.peers || []).find((x) => x.id === peerId);
+      if (p) {
+        const msg = typeof p.latencyMs === "number"
+          ? `${p.hostName}：${p.latencyMs.toFixed(1)} ms`
+          : p.pingStatus === "timeout"
+          ? `${p.hostName}：超时`
+          : `${p.hostName}：已触发测速`;
+        showToast(msg);
+      }
+    } catch (err) {
+      showToast(err.message || "测速失败");
+    } finally {
+      if (btn && document.contains(btn)) { btn.disabled = false; btn.classList.remove("is-spinning"); }
     }
   }
 
@@ -1093,8 +1125,17 @@
           </div>
           <div class="inbox-meta tabular privacy-target">${esc(n.hostName)}:${esc(n.port)} · #${esc(n.regionId)}</div>
         </div>
-        <div class="inbox-actions">${stunStatusHTML(n)}</div>
+        <div class="inbox-actions">
+          ${stunStatusHTML(n)}
+          <button type="button" class="copy-chip stun-one-btn" data-probe-stun="${esc(n.key)}" title="单独探测" aria-label="探测 ${esc(n.regionCode || n.regionName)}" ${state.stunProbing ? "disabled" : ""}><span class="copy-chip-icon">${window.TSIcons.ui.radar}</span><span>测速</span></button>
+        </div>
       </div>`).join("");
+    listEl.querySelectorAll("[data-probe-stun]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        probeSTUNOne(btn.getAttribute("data-probe-stun"), btn);
+      });
+    });
   }
 
   function renderOverviewSTUNStrip() {
@@ -1131,6 +1172,30 @@
       state.stunNodes = payload.nodes || [];
       renderSTUN();
     } catch { /* ignore */ }
+  }
+
+  async function probeSTUNOne(key, btn) {
+    if (!key || !state.caps.stun) return;
+    if (btn) { btn.disabled = true; btn.classList.add("is-spinning"); }
+    try {
+      const res = await fetch(`/api/stun/probe?key=${encodeURIComponent(key)}`, { method: "POST" });
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload.error || "STUN 探测失败");
+      state.stunNodes = payload.nodes || [];
+      renderSTUN();
+      const n = state.stunNodes.find((x) => x.key === key);
+      if (n) {
+        const label = n.regionCode || n.regionName || `#${n.regionId}`;
+        const msg = n.status === "ok" && typeof n.latencyMs === "number"
+          ? `${label}：${n.latencyMs.toFixed(1)} ms${n.probeVia ? ` (${n.probeVia})` : ""}`
+          : `${label}：超时`;
+        showToast(msg);
+      }
+    } catch (err) {
+      showToast(err.message || "STUN 探测失败");
+    } finally {
+      if (btn && document.contains(btn)) { btn.disabled = false; btn.classList.remove("is-spinning"); }
+    }
   }
 
   async function probeSTUN(silent = false) {

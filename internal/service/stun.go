@@ -5,7 +5,9 @@ import (
 	"context"
 	crand "crypto/rand"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"hash/crc32"
 	"math"
 	mrand "math/rand/v2"
 	"net"
@@ -13,18 +15,26 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"tailscale-dashboard/internal/tailscale"
 )
 
+// ErrSTUNNotFound is returned when a requested STUN/DERP node key does not exist in derpMap.
+var ErrSTUNNotFound = errors.New("stun node not found")
+
 const (
 	defaultSTUNPort      = 3478
 	defaultDERPPort      = 443
 	stunProbeTimeout     = 2500 * time.Millisecond
+	stunRetryDelay       = 500 * time.Millisecond
 	stunMagicCookie      = 0x2112A442
 	stunBindingRequest   = 0x0001
 	stunBindingSuccess   = 0x0101
+	stunAttrSoftware     = 0x8022
+	stunAttrFingerprint  = 0x8028
+	stunFingerprintXOR   = 0x5354554e
 	stunProbeConcurrency = 4
 	stunProbeCooldown    = 3 * time.Second
 )
@@ -122,8 +132,71 @@ func (s *STUNService) GetNodes(ctx context.Context) (*STUNListView, error) {
 	}, nil
 }
 
-// ProbeAll probes all custom STUN/DERP nodes concurrently with RFC 5389 UDP binding requests
-// (preferring explicit IPv4/IPv6 from derpMap) and TCP handshake fallback for DERP nodes.
+func stunNodeLabel(n STUNNodeView) string {
+	if n.RegionCode != "" {
+		return n.RegionCode
+	}
+	if n.RegionName != "" {
+		return n.RegionName
+	}
+	return fmt.Sprintf("#%d", n.RegionID)
+}
+
+func (s *STUNService) runSingleProbe(ctx context.Context, node STUNNodeView) (float64, string, string, bool) {
+	if s.mockMode {
+		ms, ok := mockProbeSTUN(ctx, node.RegionID)
+		if ok {
+			return ms, "stun-v4", "", true
+		}
+		return 0, "", "timeout", false
+	}
+	return probeSTUNNode(ctx, node)
+}
+
+// ProbeOne probes a single custom STUN/DERP node identified by key (bypassing ProbeAll cooldown).
+func (s *STUNService) ProbeOne(ctx context.Context, key string) (*STUNListView, error) {
+	dm, err := s.client.DERPMap(ctx)
+	if err != nil {
+		return nil, err
+	}
+	nodes := extractCustomSTUNNodes(dm)
+	var target *STUNNodeView
+	for i := range nodes {
+		if nodes[i].Key == key {
+			target = &nodes[i]
+			break
+		}
+	}
+	if target == nil {
+		return nil, ErrSTUNNotFound
+	}
+
+	ms, via, reason, ok := s.runSingleProbe(ctx, *target)
+	s.mu.Lock()
+	s.cache[target.Key] = stunCacheEntry{
+		ok:        ok,
+		latencyMs: ms,
+		via:       via,
+		checkedAt: time.Now().UTC(),
+	}
+	s.mu.Unlock()
+
+	if s.events != nil {
+		label := stunNodeLabel(*target)
+		if ok {
+			s.events.Add("info", "stun", fmt.Sprintf("单节点探测 %s：%.1f ms (%s)", label, ms, via))
+		} else {
+			if reason == "" {
+				reason = "timeout"
+			}
+			s.events.Add("warn", "stun", fmt.Sprintf("单节点探测 %s 超时（%s）", label, reason))
+		}
+	}
+	return s.GetNodes(ctx)
+}
+
+// ProbeAll probes all custom STUN/DERP nodes concurrently with Tailscale-compatible RFC 5389 UDP
+// binding requests (preferring explicit IPv4/IPv6 from derpMap) and TCP handshake fallback for DERP nodes.
 func (s *STUNService) ProbeAll(ctx context.Context) (*STUNListView, error) {
 	dm, err := s.client.DERPMap(ctx)
 	if err != nil {
@@ -155,7 +228,7 @@ func (s *STUNService) ProbeAll(ctx context.Context) (*STUNListView, error) {
 		wg          sync.WaitGroup
 		resMu       sync.Mutex
 		okCount     int
-		failedCodes []string
+		failedItems []string
 	)
 
 	for _, n := range nodes {
@@ -165,19 +238,7 @@ func (s *STUNService) ProbeAll(ctx context.Context) (*STUNListView, error) {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			var (
-				ms  float64
-				via string
-				ok  bool
-			)
-			if s.mockMode {
-				ms, ok = mockProbeSTUN(ctx, node.RegionID)
-				if ok {
-					via = "stun-v4"
-				}
-			} else {
-				ms, via, ok = probeSTUNNode(ctx, node)
-			}
+			ms, via, reason, ok := s.runSingleProbe(ctx, node)
 
 			s.mu.Lock()
 			s.cache[node.Key] = stunCacheEntry{
@@ -192,23 +253,19 @@ func (s *STUNService) ProbeAll(ctx context.Context) (*STUNListView, error) {
 			if ok {
 				okCount++
 			} else {
-				label := node.RegionCode
-				if label == "" {
-					label = node.RegionName
+				if reason == "" {
+					reason = "timeout"
 				}
-				if label == "" {
-					label = fmt.Sprintf("#%d", node.RegionID)
-				}
-				failedCodes = append(failedCodes, label)
+				failedItems = append(failedItems, stunNodeLabel(node)+":"+reason)
 			}
 			resMu.Unlock()
 		}(n)
 	}
 	wg.Wait()
 	if s.events != nil {
-		if len(failedCodes) > 0 {
-			sort.Strings(failedCodes)
-			s.events.Add("warn", "stun", fmt.Sprintf("STUN/DERP 探测完成：%d 成功，%d 超时（%s）", okCount, len(failedCodes), strings.Join(failedCodes, ", ")))
+		if len(failedItems) > 0 {
+			sort.Strings(failedItems)
+			s.events.Add("warn", "stun", fmt.Sprintf("STUN/DERP 探测完成：%d 成功，%d 超时（%s）", okCount, len(failedItems), strings.Join(failedItems, ", ")))
 		} else {
 			s.events.Add("info", "stun", fmt.Sprintf("完成 %d 个自定义 STUN/DERP 节点探测", okCount))
 		}
@@ -318,6 +375,75 @@ func mockProbeSTUN(ctx context.Context, regionID int) (float64, bool) {
 	return ms, true
 }
 
+// buildSTUNRequest builds a 40-byte RFC 5389 STUN Binding Request matching Tailscale netcheck:
+// 20-byte header + SOFTWARE("tailnode", 12B) + FINGERPRINT(CRC32 ^ 0x5354554e, 8B).
+func buildSTUNRequest(txID []byte) []byte {
+	pkt := make([]byte, 40)
+	binary.BigEndian.PutUint16(pkt[0:2], stunBindingRequest)
+	binary.BigEndian.PutUint16(pkt[2:4], 20)
+	binary.BigEndian.PutUint32(pkt[4:8], stunMagicCookie)
+	copy(pkt[8:20], txID[:12])
+	binary.BigEndian.PutUint16(pkt[20:22], stunAttrSoftware)
+	binary.BigEndian.PutUint16(pkt[22:24], 8)
+	copy(pkt[24:32], "tailnode")
+	fp := crc32.ChecksumIEEE(pkt[:32]) ^ stunFingerprintXOR
+	binary.BigEndian.PutUint16(pkt[32:34], stunAttrFingerprint)
+	binary.BigEndian.PutUint16(pkt[34:36], 4)
+	binary.BigEndian.PutUint32(pkt[36:40], fp)
+	return pkt
+}
+
+func classifyProbeErr(err error) string {
+	if err == nil {
+		return ""
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return "dns"
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return "refused"
+	}
+	if errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTUNREACH) || errors.Is(err, syscall.EADDRNOTAVAIL) {
+		return "unreachable"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return "timeout"
+	}
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "no such host"), strings.Contains(msg, "lookup"):
+		return "dns"
+	case strings.Contains(msg, "connection refused"):
+		return "refused"
+	case strings.Contains(msg, "network is unreachable"), strings.Contains(msg, "no route"), strings.Contains(msg, "cannot assign"):
+		return "unreachable"
+	case strings.Contains(msg, "timeout"), strings.Contains(msg, "deadline exceeded"):
+		return "timeout"
+	default:
+		return "error"
+	}
+}
+
+func reasonPriority(r string) int {
+	switch r {
+	case "dns":
+		return 4
+	case "refused":
+		return 3
+	case "unreachable":
+		return 2
+	case "timeout":
+		return 1
+	default:
+		return 0
+	}
+}
+
 type probeCandidate struct {
 	network string
 	addr    string
@@ -366,30 +492,48 @@ func buildCandidates(node STUNNodeView, port int, isTCP bool) []probeCandidate {
 }
 
 type probeOutcome struct {
-	ms  float64
-	via string
-	ok  bool
+	ms     float64
+	via    string
+	reason string
+	ok     bool
 }
 
-func probeSTUNNode(ctx context.Context, node STUNNodeView) (float64, string, bool) {
+func probeSTUNNode(ctx context.Context, node STUNNodeView) (float64, string, string, bool) {
+	bestReason := ""
+	pickReason := func(r string) {
+		if r == "" {
+			return
+		}
+		if bestReason == "" || reasonPriority(r) > reasonPriority(bestReason) {
+			bestReason = r
+		}
+	}
+
 	if !node.stunDisabled {
 		cands := buildCandidates(node, node.Port, false)
-		if ms, via, ok := raceProbes(ctx, cands, probeSTUNCandidate); ok {
-			return ms, via, true
+		ms, via, reason, ok := raceProbes(ctx, cands, probeSTUNCandidate)
+		if ok {
+			return ms, via, "", true
 		}
+		pickReason(reason)
 	}
 	if !node.STUNOnly {
 		cands := buildCandidates(node, node.derpPort, true)
-		if ms, via, ok := raceProbes(ctx, cands, probeTCPCandidate); ok {
-			return ms, via, true
+		ms, via, reason, ok := raceProbes(ctx, cands, probeTCPCandidate)
+		if ok {
+			return ms, via, "", true
 		}
+		pickReason(reason)
 	}
-	return 0, "", false
+	if bestReason == "" {
+		bestReason = "timeout"
+	}
+	return 0, "", bestReason, false
 }
 
-func raceProbes(ctx context.Context, cands []probeCandidate, fn func(context.Context, probeCandidate) (float64, bool)) (float64, string, bool) {
+func raceProbes(ctx context.Context, cands []probeCandidate, fn func(context.Context, probeCandidate) (float64, string, bool)) (float64, string, string, bool) {
 	if len(cands) == 0 {
-		return 0, "", false
+		return 0, "", "unreachable", false
 	}
 	pctx, cancel := context.WithTimeout(ctx, stunProbeTimeout)
 	defer cancel()
@@ -397,75 +541,99 @@ func raceProbes(ctx context.Context, cands []probeCandidate, fn func(context.Con
 	ch := make(chan probeOutcome, len(cands))
 	for _, c := range cands {
 		go func(cand probeCandidate) {
-			ms, ok := fn(pctx, cand)
-			ch <- probeOutcome{ms: ms, via: cand.via, ok: ok}
+			ms, reason, ok := fn(pctx, cand)
+			ch <- probeOutcome{ms: ms, via: cand.via, reason: reason, ok: ok}
 		}(c)
 	}
 
+	bestReason := ""
 	for range cands {
 		res := <-ch
 		if res.ok {
 			cancel()
-			return res.ms, res.via, true
+			return res.ms, res.via, "", true
+		}
+		if res.reason != "" && (bestReason == "" || reasonPriority(res.reason) > reasonPriority(bestReason)) {
+			bestReason = res.reason
 		}
 	}
-	return 0, "", false
+	if bestReason == "" {
+		bestReason = "timeout"
+	}
+	return 0, "", bestReason, false
 }
 
-func probeSTUNCandidate(ctx context.Context, cand probeCandidate) (float64, bool) {
+func probeSTUNCandidate(ctx context.Context, cand probeCandidate) (float64, string, bool) {
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, cand.network, cand.addr)
 	if err != nil {
-		return 0, false
+		return 0, classifyProbeErr(err), false
 	}
 	defer conn.Close()
 
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(deadline)
-	} else {
-		_ = conn.SetDeadline(time.Now().Add(stunProbeTimeout))
+	txID := make([]byte, 12)
+	if _, err := crand.Read(txID); err != nil {
+		return 0, "error", false
 	}
-
-	req := make([]byte, 20)
-	binary.BigEndian.PutUint16(req[0:2], stunBindingRequest)
-	binary.BigEndian.PutUint16(req[2:4], 0)
-	binary.BigEndian.PutUint32(req[4:8], stunMagicCookie)
-	if _, err := crand.Read(req[8:20]); err != nil {
-		return 0, false
-	}
-
-	start := time.Now()
-	if _, err := conn.Write(req); err != nil {
-		return 0, false
-	}
-
+	req := buildSTUNRequest(txID)
 	resp := make([]byte, 512)
-	n, err := conn.Read(resp)
-	elapsed := time.Since(start)
-	if err != nil || n < 20 {
-		return 0, false
+
+	overallDeadline, hasDeadline := ctx.Deadline()
+	if !hasDeadline {
+		overallDeadline = time.Now().Add(stunProbeTimeout)
 	}
 
-	msgType := binary.BigEndian.Uint16(resp[0:2])
-	cookie := binary.BigEndian.Uint32(resp[4:8])
-	if msgType != stunBindingSuccess || cookie != stunMagicCookie {
-		return 0, false
-	}
-	if !bytes.Equal(resp[8:20], req[8:20]) {
-		return 0, false
-	}
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		if ctx.Err() != nil {
+			return 0, classifyProbeErr(ctx.Err()), false
+		}
+		attemptDeadline := overallDeadline
+		if attempt == 0 {
+			retryAt := time.Now().Add(stunRetryDelay)
+			if retryAt.Before(overallDeadline) {
+				attemptDeadline = retryAt
+			}
+		}
+		_ = conn.SetDeadline(attemptDeadline)
 
-	return float64(elapsed.Microseconds()) / 1000.0, true
+		start := time.Now()
+		if _, err := conn.Write(req); err != nil {
+			return 0, classifyProbeErr(err), false
+		}
+		n, err := conn.Read(resp)
+		elapsed := time.Since(start)
+		if err != nil {
+			lastErr = err
+			var ne net.Error
+			if attempt == 0 && errors.As(err, &ne) && ne.Timeout() && time.Now().Before(overallDeadline) {
+				continue
+			}
+			return 0, classifyProbeErr(err), false
+		}
+		if n < 20 {
+			lastErr = errors.New("short stun response")
+			continue
+		}
+		msgType := binary.BigEndian.Uint16(resp[0:2])
+		cookie := binary.BigEndian.Uint32(resp[4:8])
+		if msgType != stunBindingSuccess || cookie != stunMagicCookie || !bytes.Equal(resp[8:20], txID) {
+			lastErr = errors.New("unexpected stun response")
+			continue
+		}
+		return float64(elapsed.Microseconds()) / 1000.0, "", true
+	}
+	return 0, classifyProbeErr(lastErr), false
 }
 
-func probeTCPCandidate(ctx context.Context, cand probeCandidate) (float64, bool) {
+func probeTCPCandidate(ctx context.Context, cand probeCandidate) (float64, string, bool) {
 	var dialer net.Dialer
 	start := time.Now()
 	conn, err := dialer.DialContext(ctx, cand.network, cand.addr)
 	elapsed := time.Since(start)
 	if err != nil {
-		return 0, false
+		return 0, classifyProbeErr(err), false
 	}
 	_ = conn.Close()
-	return float64(elapsed.Microseconds()) / 1000.0, true
+	return float64(elapsed.Microseconds()) / 1000.0, "", true
 }
