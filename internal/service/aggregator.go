@@ -32,11 +32,41 @@ type Capabilities struct {
 	STUN        bool `json:"stun"`
 }
 
+// PingPrefs stores the shared ping scheduling mode across browser clients.
+type PingPrefs struct {
+	Mode  string `json:"mode"`  // "auto" | "manual"
+	Value int    `json:"value"` // 1..999
+	Unit  string `json:"unit"`  // "s" | "m" | "h"
+}
+
+// DefaultPingPrefs returns the default ping schedule.
+func DefaultPingPrefs() PingPrefs {
+	return PingPrefs{Mode: "auto", Value: 60, Unit: "s"}
+}
+
+// Normalize clamps PingPrefs fields to valid values.
+func (p PingPrefs) Normalize() PingPrefs {
+	out := p
+	if out.Mode != "manual" {
+		out.Mode = "auto"
+	}
+	if out.Unit != "m" && out.Unit != "h" {
+		out.Unit = "s"
+	}
+	if out.Value < 1 {
+		out.Value = 60
+	} else if out.Value > 999 {
+		out.Value = 999
+	}
+	return out
+}
+
 // DashboardView is the strictly sanitized read-only payload returned to the frontend.
 type DashboardView struct {
 	Mode         string       `json:"mode"`
 	UpdatedAt    time.Time    `json:"updatedAt"`
 	Pinging      bool         `json:"pinging"`
+	PingPrefs    PingPrefs    `json:"pingPrefs"`
 	Capabilities Capabilities `json:"capabilities"`
 	Health       []string     `json:"health,omitempty"`
 	Summary      SummaryView  `json:"summary"`
@@ -136,6 +166,7 @@ type Aggregator struct {
 	prevHealth    map[string]struct{}
 
 	pingMu          sync.Mutex
+	pingPrefs       PingPrefs
 	pingCache       map[string]pingEntry
 	inFlight        map[string]bool
 	lastPingAllAt   time.Time
@@ -151,9 +182,26 @@ func NewAggregator(client tailscale.Client, mode string, caps Capabilities, even
 		events:     events,
 		prevPeers:  make(map[string]peerSnapshot),
 		prevHealth: make(map[string]struct{}),
+		pingPrefs:  DefaultPingPrefs(),
 		pingCache:  make(map[string]pingEntry),
 		inFlight:   make(map[string]bool),
 	}
+}
+
+// GetPingPrefs returns the current shared ping scheduling preferences.
+func (a *Aggregator) GetPingPrefs() PingPrefs {
+	a.pingMu.Lock()
+	defer a.pingMu.Unlock()
+	return a.pingPrefs
+}
+
+// SetPingPrefs normalizes and saves shared ping scheduling preferences in memory.
+func (a *Aggregator) SetPingPrefs(p PingPrefs) PingPrefs {
+	norm := p.Normalize()
+	a.pingMu.Lock()
+	a.pingPrefs = norm
+	a.pingMu.Unlock()
+	return norm
 }
 
 // GetDashboard returns the current sanitized snapshot immediately without triggering pings.
@@ -362,6 +410,7 @@ func (a *Aggregator) buildView(status *tailscale.StatusResponse) (*DashboardView
 		Mode:         a.mode,
 		UpdatedAt:    now,
 		Pinging:      pinging,
+		PingPrefs:    a.GetPingPrefs(),
 		Capabilities: a.caps,
 		Health:       append([]string(nil), status.Health...),
 		Summary: SummaryView{

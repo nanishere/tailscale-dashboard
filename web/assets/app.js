@@ -42,6 +42,7 @@
     expandedId: null,
     privacy: false,
     pinging: false,
+    singleProbing: 0,
     toastTimer: 0,
     pollTimer: 0,
     pollIntervalMs: POLL_INTERVAL_MS,
@@ -524,7 +525,7 @@
     dom.presetChips.forEach((c) => { c.disabled = !state.caps.ping; });
     if (dom.settingsPingSub) {
       dom.settingsPingSub.textContent = state.caps.ping
-        ? "仅保存在当前浏览器，不会修改任何 tailnet 配置"
+        ? "同步保存在服务端内存中，多设备共用，不会修改任何 tailnet 配置"
         : "Cloud API 模式不支持 disco ping 测速，已自动禁用";
     }
     if (dom.heroStatsStrip) {
@@ -730,9 +731,31 @@
     }, state.pollIntervalMs);
   }
 
+  function syncTopoSweep() {
+    const active =
+      (state.pingPrefs.mode === "auto" && state.caps.ping) ||
+      state.pinging ||
+      state.stunProbing ||
+      state.singleProbing > 0 ||
+      Boolean(state.data?.pinging);
+    topo.setSweepActive(active);
+  }
+
   function renderAll(data) {
     state.data = data;
     applyCapabilities(data.capabilities);
+    if (data.pingPrefs && !state.editingPrefs) {
+      const sp = data.pingPrefs;
+      const mode = sp.mode === "manual" ? "manual" : "auto";
+      const unit = sp.unit === "m" || sp.unit === "h" ? sp.unit : "s";
+      const value = Math.max(1, Math.min(999, Math.floor(Number(sp.value) || 60)));
+      if (mode !== state.pingPrefs.mode || unit !== state.pingPrefs.unit || value !== state.pingPrefs.value) {
+        state.pingPrefs = { mode, value, unit };
+        try { localStorage.setItem(PING_PREFS_KEY, JSON.stringify(state.pingPrefs)); } catch { /* ignore */ }
+        renderPingPrefs();
+        resetPingTimer();
+      }
+    }
     const modeLabel = data.mode === "mock" ? "Mock" : data.mode === "cloud" ? "Cloud" : "Local";
     dom.liveText.textContent = modeLabel;
     dom.liveDot.classList.remove("is-error");
@@ -742,6 +765,7 @@
     renderOverview(data);
     renderDevices(data);
     topo.setData(data);
+    syncTopoSweep();
   }
 
   function setPingingUI(flag) {
@@ -753,6 +777,7 @@
     dom.btnPingAll.classList.toggle("is-spinning", flag);
     dom.btnTopoPing.classList.toggle("is-spinning", flag);
     dom.btnSettingsPingNow.classList.toggle("is-spinning", flag);
+    syncTopoSweep();
   }
 
   async function fetchDashboard() {
@@ -770,6 +795,8 @@
 
   async function triggerPingOne(peerId, btn) {
     if (!peerId || !state.caps.ping) return;
+    state.singleProbing++;
+    syncTopoSweep();
     if (btn) { btn.disabled = true; btn.classList.add("is-spinning"); }
     try {
       const res = await fetch(`/api/ping?id=${encodeURIComponent(peerId)}`, { method: "POST" });
@@ -788,6 +815,8 @@
     } catch (err) {
       showToast(err.message || "测速失败");
     } finally {
+      state.singleProbing = Math.max(0, state.singleProbing - 1);
+      syncTopoSweep();
       if (btn && document.contains(btn)) { btn.disabled = false; btn.classList.remove("is-spinning"); }
     }
   }
@@ -1067,6 +1096,15 @@
   // Ping Settings
   function savePingPrefs() {
     try { localStorage.setItem(PING_PREFS_KEY, JSON.stringify(state.pingPrefs)); } catch { /* ignore */ }
+    syncTopoSweep();
+    state.editingPrefs = true;
+    fetch("/api/prefs", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(state.pingPrefs),
+    })
+      .catch(() => { /* ignore */ })
+      .finally(() => { state.editingPrefs = false; });
   }
 
   function renderPingPrefs() {
@@ -1176,6 +1214,8 @@
 
   async function probeSTUNOne(key, btn) {
     if (!key || !state.caps.stun) return;
+    state.singleProbing++;
+    syncTopoSweep();
     if (btn) { btn.disabled = true; btn.classList.add("is-spinning"); }
     try {
       const res = await fetch(`/api/stun/probe?key=${encodeURIComponent(key)}`, { method: "POST" });
@@ -1194,6 +1234,8 @@
     } catch (err) {
       showToast(err.message || "STUN 探测失败");
     } finally {
+      state.singleProbing = Math.max(0, state.singleProbing - 1);
+      syncTopoSweep();
       if (btn && document.contains(btn)) { btn.disabled = false; btn.classList.remove("is-spinning"); }
     }
   }
@@ -1201,6 +1243,7 @@
   async function probeSTUN(silent = false) {
     if (state.stunProbing || !state.caps.stun) return;
     state.stunProbing = true;
+    syncTopoSweep();
     dom.stunProbeBtns.forEach((b) => { b.disabled = true; b.classList.add("is-spinning"); });
     try {
       const res = await fetch("/api/stun/probe", { method: "POST" });
@@ -1213,6 +1256,7 @@
       if (!silent) showToast(err.message || "STUN 探测失败");
     } finally {
       state.stunProbing = false;
+      syncTopoSweep();
       dom.stunProbeBtns.forEach((b) => { b.disabled = !state.caps.stun; b.classList.remove("is-spinning"); });
     }
   }
@@ -1349,6 +1393,7 @@
   const initialHash = location.hash.replace("#", "");
   if (dom.views[initialHash]) setView(initialHash);
   renderPingPrefs();
+  syncTopoSweep();
   resetPingTimer();
 
   fetchDashboard(false).then(() => {

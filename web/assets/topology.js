@@ -82,6 +82,10 @@
       this.dragMoved = false;
       this.lastX = 0;
       this.lastY = 0;
+      this.pointers = new Map();
+      this.pinchDist = 0;
+      this.pinchMidX = 0;
+      this.pinchMidY = 0;
 
       this.width = 0;
       this.height = 0;
@@ -89,6 +93,7 @@
       this.rafId = 0;
       this.lastNow = 0;
       this.visible = false;
+      this.sweepActive = true;
       this.t = 0;
       this.cachedTheme = "";
       this.tokens = null;
@@ -98,11 +103,10 @@
       if (this.reducedMotionMQ?.addEventListener) {
         this.reducedMotionMQ.addEventListener("change", (e) => {
           this.reducedMotion = e.matches;
-          if (this.reducedMotion) {
+          if (this.shouldAnimate()) this.startLoop();
+          else {
             this.stopLoop();
             if (this.visible) this.render();
-          } else if (this.visible) {
-            this.startLoop();
           }
         });
       }
@@ -138,9 +142,29 @@
       return this.tokens;
     }
 
+    shouldAnimate() {
+      return this.visible && !this.reducedMotion && this.sweepActive;
+    }
+
+    requestStaticRender() {
+      if (this.visible && !this.rafId) this.render();
+    }
+
+    setSweepActive(active) {
+      const next = Boolean(active);
+      if (this.sweepActive === next) return;
+      this.sweepActive = next;
+      if (this.shouldAnimate()) {
+        this.startLoop();
+      } else {
+        this.stopLoop();
+        if (this.visible) this.render();
+      }
+    }
+
     invalidateTheme() {
       this.cachedTheme = "";
-      if (this.visible && this.reducedMotion) this.render();
+      this.requestStaticRender();
     }
 
     connColor(type, tk) {
@@ -158,15 +182,56 @@
     }
 
     bindEvents() {
+      const getPinchMetrics = () => {
+        const pts = Array.from(this.pointers.values());
+        const dx = pts[1].x - pts[0].x;
+        const dy = pts[1].y - pts[0].y;
+        return {
+          dist: Math.hypot(dx, dy) || 1,
+          midX: (pts[0].x + pts[1].x) / 2,
+          midY: (pts[0].y + pts[1].y) / 2,
+        };
+      };
+
       this.canvas.addEventListener("pointerdown", (e) => {
-        this.dragging = true;
-        this.dragMoved = false;
-        this.lastX = e.clientX;
-        this.lastY = e.clientY;
-        this.canvas.setPointerCapture(e.pointerId);
+        this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        try { this.canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+        if (this.pointers.size === 2) {
+          const m = getPinchMetrics();
+          this.pinchDist = m.dist;
+          this.pinchMidX = m.midX;
+          this.pinchMidY = m.midY;
+          this.dragging = false;
+          this.dragMoved = true;
+          this.hideTooltip();
+        } else if (this.pointers.size === 1) {
+          this.dragging = true;
+          this.dragMoved = false;
+          this.lastX = e.clientX;
+          this.lastY = e.clientY;
+        }
       });
 
       this.canvas.addEventListener("pointermove", (e) => {
+        if (this.pointers.has(e.pointerId)) {
+          this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        }
+        if (this.pointers.size === 2) {
+          const m = getPinchMetrics();
+          if (this.pinchDist > 0) {
+            const factor = m.dist / this.pinchDist;
+            this.zoom = Math.max(0.65, Math.min(2.2, this.zoom * factor));
+            this.panX += m.midX - this.pinchMidX;
+            this.panY += m.midY - this.pinchMidY;
+          }
+          this.pinchDist = m.dist;
+          this.pinchMidX = m.midX;
+          this.pinchMidY = m.midY;
+          this.dragMoved = true;
+          this.hideTooltip();
+          this.requestStaticRender();
+          return;
+        }
         if (this.dragging) {
           const dx = e.clientX - this.lastX;
           const dy = e.clientY - this.lastY;
@@ -176,26 +241,39 @@
           this.lastX = e.clientX;
           this.lastY = e.clientY;
           this.hideTooltip();
-          if (this.reducedMotion && this.visible) this.render();
+          this.requestStaticRender();
           return;
         }
         this.updateHover(e.clientX, e.clientY);
       });
 
-      const endDrag = (e) => {
-        if (this.dragging && !this.dragMoved) {
-          const hit = this.hitTest(e.clientX, e.clientY);
-          if (hit && this.onSelectNode) this.onSelectNode(hit.raw, hit.isSelf, hit.kind === "stun");
+      const endPointer = (e, allowTap) => {
+        const hadPointer = this.pointers.delete(e.pointerId);
+        if (this.pointers.size === 1) {
+          const rem = Array.from(this.pointers.values())[0];
+          this.lastX = rem.x;
+          this.lastY = rem.y;
+          this.dragging = true;
+          this.dragMoved = true;
+          this.pinchDist = 0;
+          return;
         }
-        this.dragging = false;
+        if (this.pointers.size === 0) {
+          this.pinchDist = 0;
+          if (allowTap && hadPointer && this.dragging && !this.dragMoved) {
+            const hit = this.hitTest(e.clientX, e.clientY);
+            if (hit && this.onSelectNode) this.onSelectNode(hit.raw, hit.isSelf, hit.kind === "stun");
+          }
+          this.dragging = false;
+        }
       };
 
-      this.canvas.addEventListener("pointerup", endDrag);
-      this.canvas.addEventListener("pointercancel", endDrag);
+      this.canvas.addEventListener("pointerup", (e) => endPointer(e, true));
+      this.canvas.addEventListener("pointercancel", (e) => endPointer(e, false));
       this.canvas.addEventListener("pointerleave", () => {
         this.hoveredId = null;
         this.hideTooltip();
-        if (this.reducedMotion && this.visible) this.render();
+        this.requestStaticRender();
       });
 
       this.canvas.addEventListener(
@@ -206,6 +284,10 @@
         },
         { passive: false }
       );
+
+      // Prevent iOS Safari native page pinch-zoom over the radar canvas.
+      this.canvas.addEventListener("gesturestart", (e) => e.preventDefault(), { passive: false });
+      this.canvas.addEventListener("gesturechange", (e) => e.preventDefault(), { passive: false });
 
       window.addEventListener("resize", () => this.resize());
     }
@@ -222,11 +304,11 @@
       this.visible = v;
       if (v) {
         this.resize();
-        if (this.reducedMotion) {
+        if (this.shouldAnimate()) {
+          this.startLoop();
+        } else {
           this.stopLoop();
           this.render();
-        } else {
-          this.startLoop();
         }
       } else {
         this.stopLoop();
@@ -236,31 +318,31 @@
 
     setPrivacy(enabled) {
       this.privacy = enabled;
-      if (this.visible && this.reducedMotion) this.render();
+      this.requestStaticRender();
     }
 
     setData(data) {
       this.data = data;
       this.layoutNodes();
-      if (this.visible && this.reducedMotion) this.render();
+      this.requestStaticRender();
     }
 
     setSTUNNodes(nodes) {
       this.stunNodes = Array.isArray(nodes) ? nodes : [];
       this.layoutNodes();
-      if (this.visible && this.reducedMotion) this.render();
+      this.requestStaticRender();
     }
 
     zoomBy(factor) {
       this.zoom = Math.max(0.65, Math.min(2.2, this.zoom * factor));
-      if (this.visible && this.reducedMotion) this.render();
+      this.requestStaticRender();
     }
 
     resetView() {
       this.zoom = 1;
       this.panX = 0;
       this.panY = 0;
-      if (this.visible && this.reducedMotion) this.render();
+      this.requestStaticRender();
     }
 
     resize() {
@@ -273,7 +355,7 @@
       this.canvas.style.width = `${this.width}px`;
       this.canvas.style.height = `${this.height}px`;
       this.layoutNodes();
-      if (this.visible && this.reducedMotion) this.render();
+      this.requestStaticRender();
     }
 
     layoutNodes() {
@@ -325,10 +407,13 @@
     }
 
     startLoop() {
-      if (this.rafId || this.reducedMotion) return;
+      if (this.rafId || !this.shouldAnimate()) return;
       this.lastNow = performance.now();
       const step = (now) => {
-        if (!this.visible || this.reducedMotion) return;
+        if (!this.shouldAnimate()) {
+          this.rafId = 0;
+          return;
+        }
         const dt = Math.min(0.05, Math.max(0, (now - this.lastNow) / 1000));
         this.lastNow = now;
         this.t += dt;
@@ -367,8 +452,8 @@
       ctx.fillStyle = glow;
       ctx.fillRect(0, 0, w, h);
 
-      // 2. Rotating radar sweep cone (skipped when prefers-reduced-motion is active)
-      if (!this.reducedMotion) {
+      // 2. Rotating radar sweep cone (active only during auto mode or ongoing probe)
+      if (!this.reducedMotion && this.sweepActive) {
         const sweepAngle = (this.t * 0.55) % (Math.PI * 2);
         ctx.save();
         ctx.translate(cx, cy);
@@ -552,7 +637,7 @@
         else if (!p.online) ctx.setLineDash([2, 5]);
         ctx.stroke();
 
-        if (isActive && !this.reducedMotion) {
+        if (isActive && !this.reducedMotion && this.sweepActive) {
           ctx.setLineDash([]);
           const speed = isStun ? 0.30 : p.connectionType === "direct" ? 0.45 : 0.26;
           const phase = (this.t * speed + hashAngle(n.id) / 360) % 1;
@@ -696,7 +781,7 @@
 
       if (!hit) {
         this.hideTooltip();
-        if (prevHovered !== null && this.reducedMotion && this.visible) this.render();
+        if (prevHovered !== null) this.requestStaticRender();
         return;
       }
 
@@ -747,7 +832,7 @@
         subEl.className = "topo-tooltip-sub";
         subEl.textContent = subText;
         this.tooltip.replaceChildren(titleEl, subEl);
-        if (this.reducedMotion && this.visible) this.render();
+        this.requestStaticRender();
       }
       this.tooltip.style.left = `${Math.min(window.innerWidth - 200, clientX + 14)}px`;
       this.tooltip.style.top = `${Math.max(12, clientY - 12)}px`;

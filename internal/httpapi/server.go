@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -41,6 +42,8 @@ func NewServer(agg *service.Aggregator, files *service.FileService, stun *servic
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.mux.HandleFunc("GET /api/dashboard", s.handleDashboard)
 	s.mux.HandleFunc("POST /api/ping", s.handlePingAll)
+	s.mux.HandleFunc("GET /api/prefs", s.handleGetPrefs)
+	s.mux.HandleFunc("PUT /api/prefs", s.handleSetPrefs)
 	s.mux.HandleFunc("GET /api/logs", s.handleLogs)
 
 	if stun != nil {
@@ -118,6 +121,29 @@ func (s *Server) handlePingAll(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, view)
+}
+
+func (s *Server) handleGetPrefs(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"pingPrefs": s.agg.GetPingPrefs()})
+}
+
+func (s *Server) handleSetPrefs(w http.ResponseWriter, r *http.Request) {
+	var req service.PingPrefs
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "测速策略参数无效。"})
+		return
+	}
+	updated := s.agg.SetPingPrefs(req)
+	if s.events != nil {
+		if updated.Mode == "manual" {
+			s.events.Add("info", "system", "测速策略已更新为手动测速")
+		} else {
+			s.events.Add("info", "system", fmt.Sprintf("测速策略已更新为每 %d %s 自动测速", updated.Value, updated.Unit))
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"pingPrefs": updated})
 }
 
 func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {

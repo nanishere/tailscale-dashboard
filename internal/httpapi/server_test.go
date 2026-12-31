@@ -122,4 +122,37 @@ func TestDashboardAndSecurityHeaders(t *testing.T) {
 	if sMissingRec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for unknown stun node, got %d", sMissingRec.Code)
 	}
+
+	// Verify shared pingPrefs PUT/GET sync via /api/prefs and /api/dashboard.
+	putBody := strings.NewReader(`{"mode":"manual","value":60,"unit":"s"}`)
+	putReq := httptest.NewRequest(http.MethodPut, "/api/prefs", putBody)
+	putRec := httptest.NewRecorder()
+	srv.ServeHTTP(putRec, putReq)
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/prefs failed: %d %s", putRec.Code, putRec.Body.String())
+	}
+
+	getPrefsReq := httptest.NewRequest(http.MethodGet, "/api/prefs", nil)
+	getPrefsRec := httptest.NewRecorder()
+	srv.ServeHTTP(getPrefsRec, getPrefsReq)
+	var prefsResp struct {
+		PingPrefs service.PingPrefs `json:"pingPrefs"`
+	}
+	if err := json.Unmarshal(getPrefsRec.Body.Bytes(), &prefsResp); err != nil {
+		t.Fatalf("invalid prefs json: %v", err)
+	}
+	if prefsResp.PingPrefs.Mode != "manual" {
+		t.Fatalf("expected manual mode from GET /api/prefs, got %+v", prefsResp.PingPrefs)
+	}
+
+	dashReq2 := httptest.NewRequest(http.MethodGet, "/api/dashboard", nil)
+	dashRec2 := httptest.NewRecorder()
+	srv.ServeHTTP(dashRec2, dashReq2)
+	var parsed2 service.DashboardView
+	if err := json.Unmarshal(dashRec2.Body.Bytes(), &parsed2); err != nil {
+		t.Fatalf("invalid dashboard json: %v", err)
+	}
+	if parsed2.PingPrefs.Mode != "manual" {
+		t.Fatalf("expected manual mode from /api/dashboard, got %+v", parsed2.PingPrefs)
+	}
 }
