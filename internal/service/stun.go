@@ -25,6 +25,7 @@ const (
 	stunBindingRequest   = 0x0001
 	stunBindingSuccess   = 0x0101
 	stunProbeConcurrency = 4
+	stunProbeCooldown    = 3 * time.Second
 )
 
 // STUNNodeView holds a sanitized custom ACL STUN/DERP server entry and its latest probe status.
@@ -60,9 +61,10 @@ type STUNService struct {
 	mockMode bool
 	events   *EventLog
 
-	mu      sync.Mutex
-	cache   map[string]stunCacheEntry
-	probing bool
+	mu          sync.Mutex
+	cache       map[string]stunCacheEntry
+	probing     bool
+	lastProbeAt time.Time
 }
 
 // NewSTUNService constructs a STUNService.
@@ -124,7 +126,12 @@ func (s *STUNService) ProbeAll(ctx context.Context) (*STUNListView, error) {
 	}
 
 	s.mu.Lock()
+	if s.probing || (!s.lastProbeAt.IsZero() && time.Since(s.lastProbeAt) < stunProbeCooldown) {
+		s.mu.Unlock()
+		return s.GetNodes(ctx)
+	}
 	s.probing = true
+	s.lastProbeAt = time.Now()
 	s.mu.Unlock()
 
 	defer func() {

@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -27,7 +29,7 @@ func TestDashboardAndSecurityHeaders(t *testing.T) {
 	staticFS := fstest.MapFS{
 		"index.html": &fstest.MapFile{Data: []byte("<!doctype html><title>test</title>")},
 	}
-	srv := NewServer(agg, files, stun, events, staticFS)
+	srv := NewServer(agg, files, stun, events, "mock", staticFS)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/dashboard", nil)
 	rec := httptest.NewRecorder()
@@ -64,5 +66,24 @@ func TestDashboardAndSecurityHeaders(t *testing.T) {
 	srv.ServeHTTP(spaRec, spaReq)
 	if spaRec.Code != http.StatusOK || !strings.Contains(spaRec.Body.String(), "<title>test</title>") {
 		t.Fatalf("SPA fallback failed: %d %s", spaRec.Code, spaRec.Body.String())
+	}
+
+	// Verify multipart file part BEFORE targetId succeeds.
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, err := mw.CreateFormFile("file", "reverse-order.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fw.Write([]byte("hello"))
+	_ = mw.WriteField("targetId", "peer-macbook")
+	_ = mw.Close()
+
+	upReq := httptest.NewRequest(http.MethodPost, "/api/files/send", &buf)
+	upReq.Header.Set("Content-Type", mw.FormDataContentType())
+	upRec := httptest.NewRecorder()
+	srv.ServeHTTP(upRec, upReq)
+	if upRec.Code != http.StatusOK {
+		t.Fatalf("reversed multipart upload failed: %d %s", upRec.Code, upRec.Body.String())
 	}
 }

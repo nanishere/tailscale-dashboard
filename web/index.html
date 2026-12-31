@@ -56,38 +56,41 @@
       </div>
 
       <div class="topbar-utils">
-        <div class="util-pill theme-switcher" role="group" aria-label="主题切换">
-          <button type="button" class="theme-btn" data-theme-pref="system" aria-label="跟随系统" title="跟随系统">
-            <span data-icon="theme-system"></span>
+        <button type="button" id="btn-menu" class="util-pill util-icon-btn menu-trigger" aria-label="更多菜单" aria-controls="topbar-menu" aria-expanded="false" title="菜单">
+          <span data-icon="menu"></span>
+          <span class="menu-active-dot" id="menu-active-dot" hidden></span>
+        </button>
+
+        <div id="topbar-menu" class="topbar-menu" aria-label="更多选项" aria-hidden="true">
+          <button type="button" class="menu-item" data-view="logs">
+            <span class="menu-item-icon" data-icon="logs"></span>
+            <span class="menu-item-label">日志</span>
           </button>
-          <button type="button" class="theme-btn" data-theme-pref="light" aria-label="明亮模式" title="明亮模式">
-            <span data-icon="theme-light"></span>
+          <button type="button" class="menu-item" data-view="settings">
+            <span class="menu-item-icon" data-icon="settings"></span>
+            <span class="menu-item-label">设置</span>
           </button>
-          <button type="button" class="theme-btn" data-theme-pref="dark" aria-label="暗色模式" title="暗色模式">
-            <span data-icon="theme-dark"></span>
+          <div class="menu-divider" role="separator"></div>
+          <button type="button" id="btn-privacy" class="menu-item" aria-pressed="false">
+            <span class="menu-item-icon" id="privacy-item-icon" data-icon="eye"></span>
+            <span class="menu-item-label">隐私打码</span>
+            <span class="menu-state-pill" id="privacy-state-pill">关闭</span>
           </button>
+          <div class="menu-theme-block">
+            <span class="menu-theme-label">主题</span>
+            <div class="menu-theme-seg" role="group" aria-label="主题切换">
+              <button type="button" class="menu-theme-btn" data-theme-pref="system" aria-pressed="false">系统</button>
+              <button type="button" class="menu-theme-btn" data-theme-pref="light" aria-pressed="false">明亮</button>
+              <button type="button" class="menu-theme-btn" data-theme-pref="dark" aria-pressed="false">暗色</button>
+            </div>
+          </div>
         </div>
-        <button type="button" id="btn-theme-cycle" class="util-pill util-icon-btn mobile-only-btn" aria-label="切换主题" title="切换主题">
-          <span data-icon="theme-system"></span>
-        </button>
-        <button type="button" id="btn-privacy" class="util-pill util-icon-btn" aria-label="隐私打码" aria-pressed="false" title="隐私打码">
-          <span data-icon="eye"></span>
-        </button>
-        <button type="button" class="util-pill util-icon-btn" data-view="logs" aria-label="日志" title="日志">
-          <span data-icon="logs"></span>
-        </button>
-        <button type="button" class="util-pill util-icon-btn" data-view="settings" aria-label="设置" title="设置">
-          <span data-icon="settings"></span>
-        </button>
-        <button type="button" id="btn-refresh" class="util-pill util-icon-btn desktop-only-btn" aria-label="立即刷新" title="立即刷新">
-          <span data-icon="refresh"></span>
-        </button>
       </div>
     </header>
 
     <!-- Nav Pill Dock (4 core views: spacious on desktop topbar & mobile bottom bar) -->
     <nav class="nav-pills" id="nav-dock" aria-label="视图切换">
-      <button type="button" class="nav-btn is-active" data-view="overview" aria-label="概览">
+      <button type="button" class="nav-btn is-active" data-view="overview" aria-label="概览" aria-current="page">
         <span class="nav-icon" data-icon="gauge"></span>
         <span class="nav-label">概览</span>
       </button>
@@ -111,7 +114,7 @@
       <!-- Screen 1: Dual-Zone Bento Overview -->
       <section id="view-overview" class="view is-active" aria-label="概览">
         <div class="bento-wrap">
-          <div class="health-banner" id="health-banner" hidden>
+          <div class="health-banner" id="health-banner" role="status" aria-live="polite" hidden>
             <span class="health-banner-dot"></span>
             <span id="health-banner-text"></span>
           </div>
@@ -129,7 +132,7 @@
               </div>
 
               <div class="hero-ip-row">
-                <span class="hero-ip tabular privacy-target" id="hero-ip">0.0.0.0</span>
+                <span class="hero-ip tabular privacy-target" id="hero-ip">--</span>
               </div>
 
               <div class="hero-copy-bar">
@@ -145,7 +148,7 @@
 
               <div class="hero-features-row" id="hero-features"></div>
 
-              <div class="hero-stats-strip" aria-label="节点分布">
+              <div class="hero-stats-strip" id="hero-stats-strip" aria-label="节点分布">
                 <div class="stat-box">
                   <span class="stat-label"><span class="stat-dot dot-direct"></span>直连</span>
                   <span class="stat-num tabular" id="stat-direct">0</span>
@@ -186,12 +189,12 @@
                 <svg id="traffic-sparkline" viewBox="0 0 420 118" preserveAspectRatio="none" aria-label="实时上下行流量折线图">
                   <defs>
                     <linearGradient id="rx-grad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stop-color="#14b8a6" stop-opacity="0.28"/>
-                      <stop offset="100%" stop-color="#14b8a6" stop-opacity="0"/>
+                      <stop offset="0%" style="stop-color: var(--accent)" stop-opacity="0.28"/>
+                      <stop offset="100%" style="stop-color: var(--accent)" stop-opacity="0"/>
                     </linearGradient>
                     <linearGradient id="tx-grad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stop-color="#34d399" stop-opacity="0.18"/>
-                      <stop offset="100%" stop-color="#34d399" stop-opacity="0"/>
+                      <stop offset="0%" style="stop-color: var(--green)" stop-opacity="0.18"/>
+                      <stop offset="100%" style="stop-color: var(--green)" stop-opacity="0"/>
                     </linearGradient>
                   </defs>
                   <line x1="0" y1="29" x2="420" y2="29" class="spark-grid" />
@@ -325,19 +328,21 @@
             </div>
 
             <input type="file" id="file-input" class="sr-only" />
-            <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="拖拽或点击选择文件">
-              <span class="drop-icon" data-icon="upload"></span>
-              <div class="drop-copy" id="drop-empty">
-                <div class="drop-title">拖拽文件到这里，或点击选择</div>
-                <div class="drop-hint">走本机 Taildrop 直传，不长期落盘</div>
+            <div class="drop-zone-wrap">
+              <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="拖拽或点击选择文件">
+                <span class="drop-icon" data-icon="upload"></span>
+                <div class="drop-copy" id="drop-empty">
+                  <div class="drop-title">拖拽文件到这里，或点击选择</div>
+                  <div class="drop-hint">走本机 Taildrop 直传，不长期落盘</div>
+                </div>
+                <div class="drop-selected" id="drop-selected" hidden>
+                  <span class="drop-file-name" id="selected-file-name">--</span>
+                  <span class="drop-file-size tabular" id="selected-file-size">0 B</span>
+                </div>
               </div>
-              <div class="drop-selected" id="drop-selected" hidden>
-                <span class="drop-file-name" id="selected-file-name">--</span>
-                <span class="drop-file-size tabular" id="selected-file-size">0 B</span>
-                <button type="button" id="btn-clear-file" class="icon-close-btn" aria-label="移除所选文件" title="移除">
-                  <span data-icon="close"></span>
-                </button>
-              </div>
+              <button type="button" id="btn-clear-file" class="icon-close-btn drop-clear-btn" aria-label="移除所选文件" title="移除" hidden>
+                <span data-icon="close"></span>
+              </button>
             </div>
 
             <div class="target-section">
@@ -355,7 +360,7 @@
                   <div class="progress-bar" id="send-progress-bar"></div>
                 </div>
               </div>
-              <div class="send-status-msg" id="send-status-msg" hidden></div>
+              <div class="send-status-msg" id="send-status-msg" role="status" aria-live="polite" hidden></div>
               <button type="button" id="btn-send-file" class="send-primary-btn" disabled>
                 <span data-icon="send"></span>
                 <span id="btn-send-label">发送文件</span>
@@ -405,14 +410,14 @@
                 spellcheck="false"
               />
             </div>
-            <div class="filter-row" id="logs-filters" role="tablist" aria-label="事件类型">
-              <button type="button" class="filter-chip is-active" data-log-cat="all">全部</button>
-              <button type="button" class="filter-chip" data-log-cat="network">网络</button>
-              <button type="button" class="filter-chip" data-log-cat="health">健康</button>
-              <button type="button" class="filter-chip" data-log-cat="ping">测速</button>
-              <button type="button" class="filter-chip" data-log-cat="stun">STUN</button>
-              <button type="button" class="filter-chip" data-log-cat="file">文件</button>
-              <button type="button" class="filter-chip" data-log-cat="system">系统</button>
+            <div class="filter-row" id="logs-filters" role="group" aria-label="事件类型">
+              <button type="button" class="filter-chip is-active" data-log-cat="all" aria-pressed="true">全部</button>
+              <button type="button" class="filter-chip" data-log-cat="network" aria-pressed="false">网络</button>
+              <button type="button" class="filter-chip" data-log-cat="health" aria-pressed="false">健康</button>
+              <button type="button" class="filter-chip" data-log-cat="ping" aria-pressed="false">测速</button>
+              <button type="button" class="filter-chip" data-log-cat="stun" aria-pressed="false">STUN</button>
+              <button type="button" class="filter-chip" data-log-cat="file" aria-pressed="false">文件</button>
+              <button type="button" class="filter-chip" data-log-cat="system" aria-pressed="false">系统</button>
             </div>
           </div>
 
@@ -443,20 +448,20 @@
             </div>
           </div>
 
-          <div class="surface-card">
+          <div class="surface-card" id="settings-ping-card">
             <div class="card-head-row">
               <div>
                 <h2 class="section-title">测速策略</h2>
-                <p class="section-sub">仅保存在当前浏览器，不会修改任何 tailnet 配置</p>
+                <p class="section-sub" id="settings-ping-sub">仅保存在当前浏览器，不会修改任何 tailnet 配置</p>
               </div>
               <span class="limit-chip" id="ping-strategy-summary">每 60 秒自动</span>
             </div>
 
             <div class="settings-row">
               <span class="settings-label">测速模式</span>
-              <div class="segmented" role="tablist" aria-label="测速模式">
-                <button type="button" class="seg-btn is-active" data-ping-mode="auto">自动定时测速</button>
-                <button type="button" class="seg-btn" data-ping-mode="manual">仅手动测速</button>
+              <div class="segmented" role="group" aria-label="测速模式">
+                <button type="button" class="seg-btn is-active" data-ping-mode="auto" aria-pressed="true">自动定时测速</button>
+                <button type="button" class="seg-btn" data-ping-mode="manual" aria-pressed="false">仅手动测速</button>
               </div>
             </div>
 

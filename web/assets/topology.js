@@ -1,5 +1,4 @@
 (() => {
-  // Logarithmic radar rings (original telemetry style — circular hairline rings + compass ticks)
   const RING_MARKS = [
     { ms: 10, label: "10 ms", r: 0.30 },
     { ms: 50, label: "50 ms", r: 0.56 },
@@ -9,6 +8,7 @@
   function latencyToNormRadius(peer, isMobile) {
     const inner = isMobile ? 0.34 : 0.28;
     if (!peer.online) return 0.92;
+    if (peer.connectionType === "online") return 0.56;
     const ms = typeof peer.latencyMs === "number" ? peer.latencyMs : peer.connectionType === "direct" ? 26 : 92;
     if (ms <= 10) return inner + (ms / 10) * 0.08;
     if (ms <= 50) return 0.36 + ((ms - 10) / 40) * 0.20;
@@ -23,19 +23,6 @@
       h = Math.imul(h, 16777619);
     }
     return Math.abs(h) % 360;
-  }
-
-  function connColor(type, isLight) {
-    switch (type) {
-      case "direct":
-        return isLight ? "#0d9488" : "#14b8a6";
-      case "relay":
-        return isLight ? "#d97706" : "#f59e0b";
-      case "peer-relay":
-        return isLight ? "#4f46e5" : "#818cf8";
-      default:
-        return isLight ? "#94a3b8" : "#475569";
-    }
   }
 
   function drawRoundedRect(ctx, x, y, w, h, r) {
@@ -89,11 +76,74 @@
       this.height = 0;
       this.dpr = 1;
       this.rafId = 0;
+      this.lastNow = 0;
       this.visible = false;
       this.t = 0;
+      this.cachedTheme = "";
+      this.tokens = null;
+
+      this.reducedMotionMQ = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+      this.reducedMotion = Boolean(this.reducedMotionMQ?.matches);
+      if (this.reducedMotionMQ?.addEventListener) {
+        this.reducedMotionMQ.addEventListener("change", (e) => {
+          this.reducedMotion = e.matches;
+          if (this.reducedMotion) {
+            this.stopLoop();
+            if (this.visible) this.render();
+          } else if (this.visible) {
+            this.startLoop();
+          }
+        });
+      }
 
       this.bindEvents();
       this.resize();
+    }
+
+    readTokens() {
+      const curTheme = document.documentElement.dataset.theme || "dark";
+      if (this.tokens && this.cachedTheme === curTheme) return this.tokens;
+      this.cachedTheme = curTheme;
+      const cs = getComputedStyle(document.documentElement);
+      const get = (name, fb) => cs.getPropertyValue(name).trim() || fb;
+      this.tokens = {
+        isLight: curTheme === "light",
+        bg: get("--bg", "#090c10"),
+        surface: get("--bg-surface", "#10151d"),
+        surfaceOffline: curTheme === "light" ? "#f1f5f9" : "#0c1017",
+        border: get("--border", "rgba(148,163,184,0.13)"),
+        borderStrong: get("--border-strong", "rgba(148,163,184,0.25)"),
+        textPrimary: get("--text-primary", "#f1f5f9"),
+        textSecondary: get("--text-secondary", "#94a3b8"),
+        textMuted: get("--text-muted", "#8494a7"),
+        accent: get("--accent", "#14b8a6"),
+        accentStrong: get("--accent-strong", "#0f766e"),
+        amber: get("--amber", "#f59e0b"),
+        indigo: get("--indigo", "#818cf8"),
+        offline: get("--offline", "#475569"),
+        fontSans: get("--font-sans", "sans-serif"),
+        fontMono: get("--font-mono", "monospace"),
+      };
+      return this.tokens;
+    }
+
+    invalidateTheme() {
+      this.cachedTheme = "";
+      if (this.visible && this.reducedMotion) this.render();
+    }
+
+    connColor(type, tk) {
+      switch (type) {
+        case "direct":
+        case "online":
+          return tk.accent;
+        case "relay":
+          return tk.amber;
+        case "peer-relay":
+          return tk.indigo;
+        default:
+          return tk.offline;
+      }
     }
 
     bindEvents() {
@@ -115,6 +165,7 @@
           this.lastX = e.clientX;
           this.lastY = e.clientY;
           this.hideTooltip();
+          if (this.reducedMotion && this.visible) this.render();
           return;
         }
         this.updateHover(e.clientX, e.clientY);
@@ -133,6 +184,7 @@
       this.canvas.addEventListener("pointerleave", () => {
         this.hoveredId = null;
         this.hideTooltip();
+        if (this.reducedMotion && this.visible) this.render();
       });
 
       this.canvas.addEventListener(
@@ -147,22 +199,52 @@
       window.addEventListener("resize", () => this.resize());
     }
 
+    stopLoop() {
+      if (this.rafId) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = 0;
+        this.lastNow = 0;
+      }
+    }
+
     setVisible(v) {
       this.visible = v;
       if (v) {
         this.resize();
-        this.startLoop();
-      } else if (this.rafId) {
-        cancelAnimationFrame(this.rafId);
-        this.rafId = 0;
+        if (this.reducedMotion) {
+          this.stopLoop();
+          this.render();
+        } else {
+          this.startLoop();
+        }
+      } else {
+        this.stopLoop();
         this.hideTooltip();
       }
     }
 
-    setPrivacy(enabled) { this.privacy = enabled; }
-    setData(data) { this.data = data; this.layoutNodes(); }
-    zoomBy(factor) { this.zoom = Math.max(0.65, Math.min(2.2, this.zoom * factor)); }
-    resetView() { this.zoom = 1; this.panX = 0; this.panY = 0; }
+    setPrivacy(enabled) {
+      this.privacy = enabled;
+      if (this.visible && this.reducedMotion) this.render();
+    }
+
+    setData(data) {
+      this.data = data;
+      this.layoutNodes();
+      if (this.visible && this.reducedMotion) this.render();
+    }
+
+    zoomBy(factor) {
+      this.zoom = Math.max(0.65, Math.min(2.2, this.zoom * factor));
+      if (this.visible && this.reducedMotion) this.render();
+    }
+
+    resetView() {
+      this.zoom = 1;
+      this.panX = 0;
+      this.panY = 0;
+      if (this.visible && this.reducedMotion) this.render();
+    }
 
     resize() {
       const rect = this.canvas.parentElement.getBoundingClientRect();
@@ -174,13 +256,17 @@
       this.canvas.style.width = `${this.width}px`;
       this.canvas.style.height = `${this.height}px`;
       this.layoutNodes();
+      if (this.visible && this.reducedMotion) this.render();
     }
 
     layoutNodes() {
-      if (!this.data) { this.nodes = []; return; }
+      if (!this.data) {
+        this.nodes = [];
+        return;
+      }
       const peers = this.data.peers || [];
       const count = peers.length;
-      const isMobile = this.width < 780;
+      const isMobile = this.width <= 780;
 
       this.nodes = peers.map((peer, idx) => {
         const base = -140 + idx * (360 / Math.max(count, 1));
@@ -194,16 +280,19 @@
           sx: 0,
           sy: 0,
           w: isMobile ? 104 : 132,
-          h: isMobile ? 30 : 34,
+          h: isMobile ? 28 : 31,
         };
       });
     }
 
     startLoop() {
-      if (this.rafId) return;
-      const step = () => {
-        if (!this.visible) return;
-        this.t += 0.016;
+      if (this.rafId || this.reducedMotion) return;
+      this.lastNow = performance.now();
+      const step = (now) => {
+        if (!this.visible || this.reducedMotion) return;
+        const dt = Math.min(0.05, Math.max(0, (now - this.lastNow) / 1000));
+        this.lastNow = now;
+        this.t += dt;
         this.render();
         this.rafId = requestAnimationFrame(step);
       };
@@ -214,8 +303,9 @@
       const ctx = this.ctx;
       const w = this.width;
       const h = this.height;
-      const isLight = document.documentElement.dataset.theme === "light";
-      const isMobile = w < 780;
+      const tk = this.readTokens();
+      const isLight = tk.isLight;
+      const isMobile = w <= 780;
 
       ctx.save();
       ctx.scale(this.dpr, this.dpr);
@@ -228,7 +318,7 @@
       // 1. Subtle ambient teal core glow
       const glow = ctx.createRadialGradient(cx, cy, 4, cx, cy, maxR * 0.72);
       if (isLight) {
-        glow.addColorStop(0, "rgba(13, 148, 136, 0.14)");
+        glow.addColorStop(0, "rgba(13, 148, 136, 0.12)");
         glow.addColorStop(1, "rgba(244, 245, 247, 0)");
       } else {
         glow.addColorStop(0, "rgba(20, 184, 166, 0.18)");
@@ -238,27 +328,28 @@
       ctx.fillStyle = glow;
       ctx.fillRect(0, 0, w, h);
 
-      // 2. Subtle rotating radar sweep cone (original telemetry aesthetic)
-      const sweepAngle = (this.t * 0.55) % (Math.PI * 2);
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(sweepAngle);
-      const cone = ctx.createLinearGradient(0, 0, maxR, 0);
-      cone.addColorStop(0, isLight ? "rgba(13, 148, 136, 0.10)" : "rgba(20, 184, 166, 0.13)");
-      cone.addColorStop(1, "rgba(20, 184, 166, 0)");
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.arc(0, 0, maxR, -0.28, 0.02);
-      ctx.closePath();
-      ctx.fillStyle = cone;
-      ctx.fill();
-      ctx.restore();
+      // 2. Rotating radar sweep cone (skipped when prefers-reduced-motion is active)
+      if (!this.reducedMotion) {
+        const sweepAngle = (this.t * 0.55) % (Math.PI * 2);
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(sweepAngle);
+        const cone = ctx.createLinearGradient(0, 0, maxR, 0);
+        cone.addColorStop(0, isLight ? "rgba(13, 148, 136, 0.10)" : "rgba(20, 184, 166, 0.13)");
+        cone.addColorStop(1, "rgba(20, 184, 166, 0)");
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, maxR, -0.28, 0.02);
+        ctx.closePath();
+        ctx.fillStyle = cone;
+        ctx.fill();
+        ctx.restore();
+      }
 
       // 3. Hairline concentric radar rings + 90° crosshairs + outer compass ticks
       const ringStroke = isLight ? "rgba(15, 23, 42, 0.10)" : "rgba(148, 163, 184, 0.15)";
       const ringDashStroke = isLight ? "rgba(15, 23, 42, 0.06)" : "rgba(148, 163, 184, 0.09)";
 
-      // Crosshairs
       ctx.save();
       ctx.strokeStyle = ringDashStroke;
       ctx.lineWidth = 1;
@@ -271,7 +362,6 @@
       ctx.stroke();
       ctx.restore();
 
-      // Outer compass tick ring (72 subtle degree ticks)
       ctx.save();
       for (let i = 0; i < 72; i++) {
         const a = (i / 72) * Math.PI * 2;
@@ -289,8 +379,7 @@
       }
       ctx.restore();
 
-      // Rings + 45° diagonal latency labels
-      const labelAngle = -Math.PI / 4; // top-right 45° diagonal (distinct from fnOS bottom vertical labels)
+      const labelAngle = -Math.PI / 4;
       for (const mark of RING_MARKS) {
         const rr = maxR * mark.r;
         ctx.beginPath();
@@ -301,41 +390,73 @@
 
         const lx = cx + Math.cos(labelAngle) * rr;
         const ly = cy + Math.sin(labelAngle) * rr;
-        ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.font = `600 10px ${tk.fontMono}`;
         const tw = ctx.measureText(mark.label).width + 8;
-        ctx.fillStyle = isLight ? "#f4f5f7" : "#090c10";
+        ctx.fillStyle = tk.bg;
         drawRoundedRect(ctx, lx - tw / 2, ly - 8, tw, 16, 4);
         ctx.fill();
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillStyle = isLight ? "rgba(71, 85, 105, 0.85)" : "rgba(148, 163, 184, 0.72)";
+        ctx.fillStyle = tk.textMuted;
         ctx.fillText(mark.label, lx, ly);
       }
 
-      // Compute peer screen positions + iterative capsule separation
+      // Compute peer capsule dimensions & positions before separation
       for (const n of this.nodes) {
+        const p = n.raw;
+        const name = this.privacy ? "••••" : p.hostName;
+        const lat = !p.online
+          ? "离线"
+          : p.connectionType === "online"
+          ? "在线"
+          : typeof p.latencyMs === "number"
+          ? `${p.latencyMs < 10 ? p.latencyMs.toFixed(1) : Math.round(p.latencyMs)} ms`
+          : p.pingStatus === "pinging"
+          ? "测速中"
+          : p.pingStatus === "timeout"
+          ? "超时"
+          : "--";
+        const maxPillW = isMobile ? 172 : 216;
+        ctx.font = `600 ${isMobile ? 10 : 10.5}px ${tk.fontMono}`;
+        const latW = ctx.measureText(lat).width;
+        ctx.font = `600 ${isMobile ? 10.5 : 11.5}px ${tk.fontSans}`;
+        const maxNameW = Math.max(42, maxPillW - (21 + 10 + latW + 11));
+        let displayName = name;
+        let nameW = ctx.measureText(displayName).width;
+        if (nameW > maxNameW) {
+          while (displayName.length > 2 && ctx.measureText(`${displayName}…`).width > maxNameW) {
+            displayName = displayName.slice(0, -1);
+          }
+          displayName = `${displayName}…`;
+          nameW = ctx.measureText(displayName).width;
+        }
+        n._labelName = displayName;
+        n._labelLat = lat;
+        n.w = Math.min(maxPillW, Math.max(84, 21 + nameW + 10 + latW + 11));
+        n.h = isMobile ? 28 : 31;
         n.sx = cx + Math.cos(n.angle) * maxR * n.normR;
         n.sy = cy + Math.sin(n.angle) * maxR * n.normR;
       }
 
-      const selfClearX = isMobile ? 74 : 96;
-      const selfClearY = isMobile ? 54 : 62;
-      for (let iter = 0; iter < 16; iter++) {
+      const hexR = isMobile ? 24 : 28;
+      for (let iter = 0; iter < 24; iter++) {
         for (const n of this.nodes) {
           const dx = n.sx - cx;
           const dy = n.sy - cy;
-          if (Math.abs(dx) < selfClearX && Math.abs(dy) < selfClearY) {
+          const reqX = hexR + n.w / 2 + 12;
+          const reqY = hexR + n.h / 2 + (dy >= 0 ? 32 : 12);
+          if (Math.abs(dx) < reqX && Math.abs(dy) < reqY) {
             const dist = Math.hypot(dx, dy) || 1;
-            n.sx += (dx / dist) * 5;
-            n.sy += (dy / dist) * 5;
+            n.sx += (dx / dist) * 6;
+            n.sy += (dy / dist) * 6;
           }
         }
         for (let i = 0; i < this.nodes.length; i++) {
           for (let j = i + 1; j < this.nodes.length; j++) {
             const a = this.nodes[i];
             const b = this.nodes[j];
-            const minX = (a.w + b.w) / 2 + 12;
-            const minY = (a.h + b.h) / 2 + 12;
+            const minX = (a.w + b.w) / 2 + 10;
+            const minY = (a.h + b.h) / 2 + 10;
             const dx = b.sx - a.sx;
             const dy = b.sy - a.sy;
             if (Math.abs(dx) < minX && Math.abs(dy) < minY) {
@@ -351,7 +472,6 @@
         }
       }
 
-      // Clamp capsules cleanly inside viewport edges when not panning.
       if (this.zoom <= 1.05 && this.panX === 0) {
         for (const n of this.nodes) {
           const half = n.w / 2 + 8;
@@ -362,7 +482,7 @@
       // 4. Radial connection lines + moving signal pulses
       for (const n of this.nodes) {
         const p = n.raw;
-        const color = connColor(p.connectionType, isLight);
+        const color = this.connColor(p.connectionType, tk);
         ctx.save();
         ctx.beginPath();
         ctx.moveTo(cx, cy);
@@ -375,7 +495,7 @@
         else if (!p.online) ctx.setLineDash([2, 5]);
         ctx.stroke();
 
-        if (p.online) {
+        if (p.online && !this.reducedMotion) {
           ctx.setLineDash([]);
           const speed = p.connectionType === "direct" ? 0.45 : 0.26;
           const phase = (this.t * speed + hashAngle(p.id) / 360) % 1;
@@ -389,16 +509,15 @@
       }
 
       // 5. Center Self Hub (Teal rounded hexagon emblem)
-      const hexR = isMobile ? 24 : 28;
       this.selfBox = { cx, cy, size: hexR * 2 };
 
       ctx.save();
-      ctx.shadowColor = isLight ? "rgba(13, 148, 136, 0.35)" : "rgba(20, 184, 166, 0.55)";
+      ctx.shadowColor = isLight ? "rgba(15, 118, 110, 0.30)" : "rgba(20, 184, 166, 0.55)";
       ctx.shadowBlur = 22;
       drawHexagon(ctx, cx, cy, hexR);
       const grad = ctx.createLinearGradient(cx - hexR, cy - hexR, cx + hexR, cy + hexR);
-      grad.addColorStop(0, "#0f766e");
-      grad.addColorStop(1, "#14b8a6");
+      grad.addColorStop(0, tk.accentStrong);
+      grad.addColorStop(1, tk.accent);
       ctx.fillStyle = grad;
       ctx.fill();
       ctx.restore();
@@ -408,7 +527,6 @@
       ctx.lineWidth = 1.2;
       ctx.stroke();
 
-      // Hub mini 3-dot icon
       ctx.fillStyle = "#ffffff";
       ctx.beginPath();
       ctx.arc(cx - 6, cy, 2.1, 0, Math.PI * 2);
@@ -417,43 +535,25 @@
       ctx.fill();
 
       const selfName = this.privacy ? "••••••" : (this.data?.self?.hostName || "NAS");
-      ctx.font = '600 11.5px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+      ctx.font = `600 11.5px ${tk.fontSans}`;
       const selfW = ctx.measureText(selfName).width + 14;
       const selfY = cy + hexR + 6;
-      ctx.fillStyle = isLight ? "rgba(255,255,255,0.92)" : "rgba(16,21,29,0.92)";
-      ctx.strokeStyle = isLight ? "#e2e8f0" : "rgba(148,163,184,0.2)";
+      ctx.fillStyle = tk.surface;
+      ctx.strokeStyle = tk.border;
       drawRoundedRect(ctx, cx - selfW / 2, selfY, selfW, 20, 999);
       ctx.fill();
       ctx.lineWidth = 1;
       ctx.stroke();
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillStyle = isLight ? "#0f172a" : "#f1f5f9";
+      ctx.fillStyle = tk.textPrimary;
       ctx.fillText(selfName, cx, selfY + 10.5);
 
       // 6. Peer Pill Capsules
       for (const n of this.nodes) {
         const p = n.raw;
-        const color = connColor(p.connectionType, isLight);
+        const color = this.connColor(p.connectionType, tk);
         const isHover = this.hoveredId === n.id;
-
-        const name = this.privacy ? "••••" : p.hostName;
-        const lat = !p.online
-          ? "离线"
-          : typeof p.latencyMs === "number"
-          ? `${p.latencyMs < 10 ? p.latencyMs.toFixed(1) : Math.round(p.latencyMs)} ms`
-          : p.pingStatus === "pinging"
-          ? "测速中"
-          : p.pingStatus === "timeout"
-          ? "超时"
-          : "--";
-
-        ctx.font = `600 ${isMobile ? 10.5 : 11.5}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
-        const nameW = ctx.measureText(name).width;
-        ctx.font = `600 ${isMobile ? 10 : 10.5}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-        const latW = ctx.measureText(lat).width;
-        n.w = Math.min(isMobile ? 148 : 196, Math.max(84, 22 + nameW + 10 + latW + 12));
-        n.h = isMobile ? 28 : 31;
 
         const x0 = n.sx - n.w / 2;
         const y0 = n.sy - n.h / 2;
@@ -462,33 +562,32 @@
         ctx.shadowColor = isHover ? color : isLight ? "rgba(15, 23, 42, 0.08)" : "rgba(0, 0, 0, 0.4)";
         ctx.shadowBlur = isHover ? 16 : 10;
         drawRoundedRect(ctx, x0, y0, n.w, n.h, 999);
-        ctx.fillStyle = isLight ? (p.online ? "#ffffff" : "#f1f5f9") : (p.online ? "#10151d" : "#0c1017");
+        ctx.fillStyle = p.online ? tk.surface : tk.surfaceOffline;
         ctx.fill();
         ctx.restore();
 
         drawRoundedRect(ctx, x0, y0, n.w, n.h, 999);
-        ctx.strokeStyle = isHover ? color : p.online ? `${color}${isLight ? "77" : "66"}` : (isLight ? "#cbd5e1" : "rgba(100,116,139,0.28)");
+        ctx.strokeStyle = isHover ? color : p.online ? color : tk.borderStrong;
+        ctx.globalAlpha = isHover ? 1 : p.online ? 0.65 : 0.7;
         ctx.lineWidth = isHover ? 1.6 : 1.1;
         ctx.stroke();
+        ctx.globalAlpha = 1;
 
-        // Status dot
         ctx.beginPath();
         ctx.arc(x0 + 12, n.sy, 3.2, 0, Math.PI * 2);
         ctx.fillStyle = color;
         ctx.fill();
 
-        // Machine name
-        ctx.font = `600 ${isMobile ? 10.5 : 11.5}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
+        ctx.font = `600 ${isMobile ? 10.5 : 11.5}px ${tk.fontSans}`;
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
-        ctx.fillStyle = p.online ? (isLight ? "#0f172a" : "#f1f5f9") : "#64748b";
-        ctx.fillText(name, x0 + 21, n.sy + 0.5);
+        ctx.fillStyle = p.online ? tk.textPrimary : tk.textMuted;
+        ctx.fillText(n._labelName, x0 + 21, n.sy + 0.5);
 
-        // Latency
-        ctx.font = `600 ${isMobile ? 10 : 10.5}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        ctx.font = `600 ${isMobile ? 10 : 10.5}px ${tk.fontMono}`;
         ctx.textAlign = "right";
-        ctx.fillStyle = p.online ? color : "#64748b";
-        ctx.fillText(lat, x0 + n.w - 11, n.sy + 0.5);
+        ctx.fillStyle = p.online ? color : tk.textMuted;
+        ctx.fillText(n._labelLat, x0 + n.w - 11, n.sy + 0.5);
       }
 
       ctx.restore();
@@ -523,15 +622,18 @@
 
       if (!hit) {
         this.hideTooltip();
+        if (prevHovered !== null && this.reducedMotion && this.visible) this.render();
         return;
       }
 
-      const name = this.privacy ? "••••••" : hit.raw.hostName;
-      const ip = this.privacy ? "100.•••.•••.•••" : hit.raw.ip;
+      const name = this.privacy ? "••••••" : String(hit.raw.hostName || "");
+      const ip = this.privacy ? "100.•••.•••.•••" : String(hit.raw.ip || "");
       let detail = "本机";
       if (!hit.isSelf) {
         if (!hit.raw.online) {
           detail = "离线";
+        } else if (hit.raw.connectionType === "online") {
+          detail = "在线";
         } else {
           const lat = typeof hit.raw.latencyMs === "number"
             ? `${hit.raw.latencyMs.toFixed(1)} ms`
@@ -540,12 +642,20 @@
             : hit.raw.pingStatus === "timeout"
             ? "超时"
             : "未测";
-          detail = `${hit.raw.via} · ${lat}`;
+          detail = `${hit.raw.via || ""} · ${lat}`;
         }
       }
 
       if (prevHovered !== hit.id) {
-        this.tooltip.innerHTML = `<div><strong>${name}</strong></div><div class="topo-tooltip-sub">${ip} · ${detail}</div>`;
+        const titleEl = document.createElement("div");
+        const strongEl = document.createElement("strong");
+        strongEl.textContent = name;
+        titleEl.appendChild(strongEl);
+        const subEl = document.createElement("div");
+        subEl.className = "topo-tooltip-sub";
+        subEl.textContent = `${ip} · ${detail}`;
+        this.tooltip.replaceChildren(titleEl, subEl);
+        if (this.reducedMotion && this.visible) this.render();
       }
       this.tooltip.style.left = `${Math.min(window.innerWidth - 200, clientX + 14)}px`;
       this.tooltip.style.top = `${Math.max(12, clientY - 12)}px`;

@@ -160,7 +160,22 @@ func TestAggregatorRatesAndPingCaching(t *testing.T) {
 	if v2.Peers[0].LatencyMs == nil || *v2.Peers[0].LatencyMs != 4.2 {
 		t.Fatalf("unexpected direct latency: %+v", v2.Peers[0].LatencyMs)
 	}
-	if v2.Peers[1].Via != "DERP · hkg" {
-		t.Fatalf("unexpected relay via: %q", v2.Peers[1].Via)
+	if got := v2.Peers[1].Via; got != "DERP · hkg" {
+		t.Fatalf("unexpected relay via: %q", got)
+	}
+
+	// Cloud mode (Ping=false) must label online peers as "online"/"在线", never "relay"/"DERP".
+	cloudAgg := NewAggregator(fc, "cloud", Capabilities{LiveTraffic: false, Ping: false, Taildrop: false, STUN: false}, nil)
+	cv, err := cloudAgg.GetDashboard(context.Background())
+	if err != nil {
+		t.Fatalf("cloud GetDashboard error: %v", err)
+	}
+	if cv.Summary.RelayCount != 0 {
+		t.Fatalf("expected RelayCount=0 in cloud mode, got %d", cv.Summary.RelayCount)
+	}
+	for _, peer := range cv.Peers {
+		if peer.Online && (peer.ConnectionType != "online" || peer.Via != "在线") {
+			t.Fatalf("expected online/在线 in cloud mode, got %+v", peer)
+		}
 	}
 }

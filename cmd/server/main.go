@@ -76,7 +76,7 @@ func main() {
 	if caps.STUN {
 		stunSvc = service.NewSTUNService(client, mode == "mock", events)
 	}
-	handler := httpapi.NewServer(agg, fileSvc, stunSvc, events, web.FS())
+	handler := httpapi.NewServer(agg, fileSvc, stunSvc, events, mode, web.FS())
 
 	srv := &http.Server{
 		Addr:              listenAddr,
@@ -87,6 +87,27 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	// Keep event logs recording online/offline/health/route transitions even with no open browser tab.
+	if mode != "mock" {
+		bgInterval := 10 * time.Second
+		if mode == "cloud" {
+			bgInterval = 60 * time.Second
+		}
+		go func() {
+			ticker := time.NewTicker(bgInterval)
+			defer ticker.Stop()
+			_, _ = agg.GetDashboard(ctx)
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					_, _ = agg.GetDashboard(ctx)
+				}
+			}
+		}()
+	}
 
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

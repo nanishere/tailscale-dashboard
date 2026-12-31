@@ -3,11 +3,14 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"net/http"
+	"os"
 	"strings"
 
 	"tailscale-dashboard/internal/service"
+	"tailscale-dashboard/internal/tailscale"
 )
 
 // Server exposes the dashboard read-only API, optional Taildrop file endpoints, STUN endpoints, logs, and embedded SPA assets.
@@ -16,18 +19,20 @@ type Server struct {
 	files   *service.FileService
 	stun    *service.STUNService
 	events  *service.EventLog
+	mode    string
 	static  http.Handler
 	mux     *http.ServeMux
 	webRoot fs.FS
 }
 
 // NewServer constructs an HTTP server handler with security headers and static asset fallback.
-func NewServer(agg *service.Aggregator, files *service.FileService, stun *service.STUNService, events *service.EventLog, webRoot fs.FS) *Server {
+func NewServer(agg *service.Aggregator, files *service.FileService, stun *service.STUNService, events *service.EventLog, mode string, webRoot fs.FS) *Server {
 	s := &Server{
 		agg:     agg,
 		files:   files,
 		stun:    stun,
 		events:  events,
+		mode:    mode,
 		static:  http.FileServer(http.FS(webRoot)),
 		mux:     http.NewServeMux(),
 		webRoot: webRoot,
@@ -71,8 +76,19 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	view, err := s.agg.GetDashboard(r.Context())
 	if err != nil {
+		if s.mode == "cloud" {
+			switch {
+			case errors.Is(err, tailscale.ErrCloudAuth):
+				writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "Tailscale 云端 API Key 无效或已过期，请检查 TS_API_KEY。"})
+			case errors.Is(err, tailscale.ErrCloudRateLimited):
+				writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "Tailscale 云端 API 请求过于频繁，请稍后再试。"})
+			default:
+				writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "无法连接 Tailscale 云端 API，请检查网络或 TS_TAILNET 配置。"})
+			}
+			return
+		}
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
-			"error": "无法读取本机 Tailscale 状态，请检查 tailscaled 是否运行及 socket 权限。",
+			"error": "无法读取本机 Tailscale 状态，请检查 tailscaled 是否运行及 socket 目录权限。",
 		})
 		return
 	}
@@ -159,16 +175,22 @@ func (s *Server) handleFileSend(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var (
-		targetID string
-		sentName string
-		sentSize int64
-		gotFile  bool
+		targetID  string
+		sentName  string
+		sentSize  int64
+		stagedTmp *os.File
+		cleanup   func()
 	)
+	defer func() {
+		if cleanup != nil {
+			cleanup()
+		}
+	}()
 
 	for {
 		part, err := mr.NextPart()
 		if err != nil {
-			if err.Error() == "EOF" {
+			if errors.Is(err, io.EOF) {
 				break
 			}
 			var maxErr *http.MaxBytesError
@@ -182,28 +204,34 @@ func (s *Server) handleFileSend(w http.ResponseWriter, r *http.Request) {
 
 		name := part.FormName()
 		if name == "targetId" {
-			buf := make([]byte, 256)
-			n, _ := part.Read(buf)
-			targetID = strings.TrimSpace(string(buf[:n]))
+			b, err := io.ReadAll(io.LimitReader(part, 256))
 			_ = part.Close()
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "读取目标设备字段失败。"})
+				return
+			}
+			targetID = strings.TrimSpace(string(b))
 			continue
 		}
 
 		if name == "file" {
-			gotFile = true
-			filename := part.FileName()
-			sentName, sentSize, err = s.files.SendFile(r.Context(), targetID, filename, part)
+			if stagedTmp != nil {
+				_ = part.Close()
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "单次请求仅支持发送一个文件。"})
+				return
+			}
+			sentName, stagedTmp, sentSize, cleanup, err = s.files.StageUpload(part.FileName(), part)
 			_ = part.Close()
 			if err != nil {
 				switch {
 				case errors.Is(err, service.ErrInvalidFilename):
 					writeJSON(w, http.StatusBadRequest, map[string]any{"error": "文件名不合法。"})
-				case errors.Is(err, service.ErrInvalidTarget):
-					writeJSON(w, http.StatusBadRequest, map[string]any{"error": "目标设备离线或不在当前 tailnet 内。"})
 				case errors.Is(err, service.ErrFileTooLarge):
 					writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "文件超过大小上限。"})
+				case errors.Is(err, service.ErrUploadBusy):
+					writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "当前同时上传任务过多，请稍后再试。"})
 				default:
-					writeJSON(w, http.StatusBadGateway, map[string]any{"error": "Taildrop 发送失败，请确认目标设备已开启文件接收。"})
+					writeJSON(w, http.StatusInsufficientStorage, map[string]any{"error": "临时目录空间不足或无法写入，请检查 /tmp 挂载。"})
 				}
 				return
 			}
@@ -212,8 +240,18 @@ func (s *Server) handleFileSend(w http.ResponseWriter, r *http.Request) {
 		_ = part.Close()
 	}
 
-	if !gotFile {
+	if stagedTmp == nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请先选择要发送的文件。"})
+		return
+	}
+
+	if err := s.files.SendStaged(r.Context(), targetID, sentName, stagedTmp, sentSize); err != nil {
+		switch {
+		case errors.Is(err, service.ErrInvalidTarget):
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "目标设备离线或不在当前 tailnet 内。"})
+		default:
+			writeJSON(w, http.StatusBadGateway, map[string]any{"error": "Taildrop 发送失败，请确认目标设备已开启文件接收。"})
+		}
 		return
 	}
 
@@ -287,11 +325,7 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if strings.HasSuffix(reqPath, ".html") {
-		w.Header().Set("Cache-Control", "no-cache")
-	} else {
-		w.Header().Set("Cache-Control", "public, max-age=300")
-	}
+	w.Header().Set("Cache-Control", "no-cache")
 	s.static.ServeHTTP(w, r)
 }
 

@@ -32,6 +32,7 @@
     "theme-dark": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/></svg>`,
     check: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></svg>`,
     logs: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>`,
+    menu: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>`,
   };
 
   function osKind(os, isSelf) {
@@ -56,7 +57,7 @@
       case "ios":
         return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg>`;
       case "android":
-        return `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7.5 9.5A4.5 4.5 0 0 1 12 5a4.5 4.5 0 0 1 4.5 4.5v6a1.5 1.5 0 0 1-1.5 1.5H9a1.5 1.5 0 0 1-1.5-1.5v-6Z" opacity=".9"/><path d="M8.5 5.2 7 3.2M15.5 5.2 17 3.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="10.2" cy="8.2" r=".9" fill="#0b0f17"/><circle cx="13.8" cy="8.2" r=".9" fill="#0b0f17"/></svg>`;
+        return `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7.5 9.5A4.5 4.5 0 0 1 12 5a4.5 4.5 0 0 1 4.5 4.5v6a1.5 1.5 0 0 1-1.5 1.5H9a1.5 1.5 0 0 1-1.5-1.5v-6Z" opacity=".9"/><path d="M8.5 5.2 7 3.2M15.5 5.2 17 3.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="10.2" cy="8.2" r=".9" fill="var(--bg-surface)"/><circle cx="13.8" cy="8.2" r=".9" fill="var(--bg-surface)"/></svg>`;
       case "tvos":
         return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="2.5" y="5" width="19" height="13" rx="2"/><path d="M8 21h8"/></svg>`;
       default:

@@ -6,12 +6,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
 func TestCloudAPIClientStatusAndSecurity(t *testing.T) {
 	const fakeKey = "tskey-api-supersecret-123"
+	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
 		if r.Header.Get("Authorization") != "Bearer "+fakeKey {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -64,10 +67,21 @@ func TestCloudAPIClientStatusAndSecurity(t *testing.T) {
 		t.Fatalf("expected ErrLocalOnly for Ping, got %v", err)
 	}
 
+	// Second immediate call must hit TTL cache instead of hitting upstream again.
+	if _, err := client.Status(context.Background()); err != nil {
+		t.Fatalf("cached Status error: %v", err)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("expected 1 upstream call due to TTL cache, got %d", got)
+	}
+
 	// Ensure invalid key error never leaks the secret key.
 	bad := NewCloudAPIClient("wrong-secret-xyz", "my-tailnet", "", srv.URL)
 	_, err = bad.Status(context.Background())
 	if err == nil || strings.Contains(err.Error(), "wrong-secret-xyz") {
 		t.Fatalf("expected sanitized auth error, got %v", err)
+	}
+	if !errors.Is(err, ErrCloudAuth) {
+		t.Fatalf("expected ErrCloudAuth, got %v", err)
 	}
 }

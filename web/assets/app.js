@@ -44,9 +44,13 @@
     pinging: false,
     toastTimer: 0,
     pollTimer: 0,
+    pollIntervalMs: POLL_INTERVAL_MS,
     pingTimer: 0,
     copiedKey: "",
     copiedTimer: 0,
+    lastOverviewHTML: "",
+    lastDevicesHTML: "",
+    lastPopoverTrigger: null,
     pingPrefs: loadPingPrefs(),
     stunNodes: [],
     stunProbing: false,
@@ -73,8 +77,12 @@
       logs: document.getElementById("view-logs"),
       settings: document.getElementById("view-settings"),
     },
+    btnMenu: document.getElementById("btn-menu"),
+    menuActiveDot: document.getElementById("menu-active-dot"),
+    topbarMenu: document.getElementById("topbar-menu"),
     btnPrivacy: document.getElementById("btn-privacy"),
-    btnRefresh: document.getElementById("btn-refresh"),
+    privacyItemIcon: document.getElementById("privacy-item-icon"),
+    privacyStatePill: document.getElementById("privacy-state-pill"),
     liveDot: document.getElementById("live-dot"),
     liveText: document.getElementById("live-text"),
     healthBanner: document.getElementById("health-banner"),
@@ -88,6 +96,7 @@
     heroDns: document.getElementById("hero-dns"),
     heroDnsText: document.getElementById("hero-dns-text"),
     heroFeatures: document.getElementById("hero-features"),
+    heroStatsStrip: document.getElementById("hero-stats-strip"),
     statDirect: document.getElementById("stat-direct"),
     statRelay: document.getElementById("stat-relay"),
     statOffline: document.getElementById("stat-offline"),
@@ -151,6 +160,7 @@
     logsList: document.getElementById("logs-list"),
     btnRefreshLogs: document.getElementById("btn-refresh-logs"),
     pingStrategySummary: document.getElementById("ping-strategy-summary"),
+    settingsPingSub: document.getElementById("settings-ping-sub"),
     pingModeBtns: Array.from(document.querySelectorAll("[data-ping-mode]")),
     pingIntervalSection: document.getElementById("ping-interval-section"),
     pingIntervalValue: document.getElementById("ping-interval-value"),
@@ -205,14 +215,16 @@
   }
 
   function formatClock(iso) {
-    if (!iso) return "--:--:--";
+    if (!iso) return "-- --:--:--";
     const d = new Date(iso);
-    return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
   }
 
   function connMeta(connType, via) {
     switch (connType) {
       case "direct": return { cls: "conn-direct", text: via || "直连" };
+      case "online": return { cls: "conn-online", text: via || "在线" };
       case "relay": return { cls: "conn-relay", text: via || "DERP" };
       case "peer-relay": return { cls: "conn-peer-relay", text: via || "对等中继" };
       default: return { cls: "conn-offline", text: "离线" };
@@ -314,11 +326,34 @@
     return `<button type="button" class="copy-chip ${isCopied ? "is-copied" : ""}" data-copy="${esc(value)}" data-copy-label="${esc(copyLabel)}" aria-label="${esc(ariaTitle)}" title="${esc(ariaTitle)}"><span class="copy-chip-icon">${icon}</span><span>${esc(shortText)}</span></button>`;
   }
 
+  function updateMenuDot() {
+    if (!dom.menuActiveDot) return;
+    const active = state.privacy || state.view === "logs" || state.view === "settings";
+    dom.menuActiveDot.hidden = !active;
+  }
+
+  function setMenuOpen(open) {
+    if (!dom.topbarMenu || !dom.btnMenu) return;
+    dom.topbarMenu.dataset.open = open ? "true" : "false";
+    dom.topbarMenu.setAttribute("aria-hidden", String(!open));
+    dom.btnMenu.setAttribute("aria-expanded", String(open));
+    dom.btnMenu.classList.toggle("is-active", open);
+  }
+
   function setView(next) {
     if (!dom.views[next]) return;
     state.view = next;
-    dom.navBtns.forEach((btn) => btn.classList.toggle("is-active", btn.dataset.view === next));
+    setMenuOpen(false);
+    dom.navBtns.forEach((btn) => {
+      const active = btn.dataset.view === next;
+      btn.classList.toggle("is-active", active);
+      if (btn.closest("#nav-dock")) {
+        if (active) btn.setAttribute("aria-current", "page");
+        else btn.removeAttribute("aria-current");
+      }
+    });
     Object.entries(dom.views).forEach(([key, el]) => el.classList.toggle("is-active", key === next));
+    updateMenuDot();
     topo.setVisible(next === "topology");
     if (next === "files" && state.caps.taildrop) {
       fetchFileTargets();
@@ -372,6 +407,7 @@
 
   function openPopover(node, isSelf) {
     if (!node) return;
+    state.lastPopoverTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const osKind = window.TSIcons.osKind(node.os, isSelf);
     dom.popoverOs.className = `os-badge os-${osKind}`;
     dom.popoverOs.innerHTML = window.TSIcons.osSVG(osKind);
@@ -425,11 +461,16 @@
     });
     dom.popover.dataset.open = "true";
     dom.popover.setAttribute("aria-hidden", "false");
+    dom.popoverClose.focus();
   }
 
   function closePopover() {
     dom.popover.dataset.open = "false";
     dom.popover.setAttribute("aria-hidden", "true");
+    if (state.lastPopoverTrigger && document.contains(state.lastPopoverTrigger)) {
+      state.lastPopoverTrigger.focus();
+    }
+    state.lastPopoverTrigger = null;
   }
 
   function applyCapabilities(caps) {
@@ -437,6 +478,18 @@
     dom.btnPingAll.disabled = !state.caps.ping || state.pinging;
     dom.btnTopoPing.disabled = !state.caps.ping || state.pinging;
     dom.btnSettingsPingNow.disabled = !state.caps.ping || state.pinging;
+    dom.pingModeBtns.forEach((b) => { b.disabled = !state.caps.ping; });
+    dom.pingIntervalValue.disabled = !state.caps.ping;
+    dom.pingIntervalUnit.disabled = !state.caps.ping;
+    dom.presetChips.forEach((c) => { c.disabled = !state.caps.ping; });
+    if (dom.settingsPingSub) {
+      dom.settingsPingSub.textContent = state.caps.ping
+        ? "仅保存在当前浏览器，不会修改任何 tailnet 配置"
+        : "Cloud API 模式不支持 disco ping 测速，已自动禁用";
+    }
+    if (dom.heroStatsStrip) {
+      dom.heroStatsStrip.style.opacity = state.caps.ping ? "1" : "0.55";
+    }
     dom.stunProbeBtns.forEach((b) => { b.disabled = !state.caps.stun || state.stunProbing; });
 
     dom.filesCloudBanner.hidden = state.caps.taildrop;
@@ -486,7 +539,7 @@
     renderSparkline();
 
     const preview = peers.slice(0, 6);
-    dom.overviewCards.innerHTML = preview.map((p) => {
+    const nextOverviewHTML = preview.length ? preview.map((p) => {
       const osKind = window.TSIcons.osKind(p.os, false);
       const meta = connMeta(p.connectionType, p.via);
       const latText = peerLatencyShort(p);
@@ -505,14 +558,18 @@
             ${latText ? `<span class="mini-lat tabular">${esc(latText)}</span>` : ""}
           </span>
         </button>`;
-    }).join("");
+    }).join("") : `<div class="empty-state" style="grid-column:1/-1">当前网络暂无其他节点</div>`;
 
-    dom.overviewCards.querySelectorAll(".mini-card").forEach((card) => {
-      card.addEventListener("click", () => {
-        const peer = peers.find((x) => x.id === card.dataset.peerId);
-        if (peer) openPopover(peer, false);
+    if (nextOverviewHTML !== state.lastOverviewHTML) {
+      state.lastOverviewHTML = nextOverviewHTML;
+      dom.overviewCards.innerHTML = nextOverviewHTML;
+      dom.overviewCards.querySelectorAll(".mini-card").forEach((card) => {
+        card.addEventListener("click", () => {
+          const peer = (state.data?.peers || []).find((x) => x.id === card.dataset.peerId);
+          if (peer) openPopover(peer, false);
+        });
       });
-    });
+    }
   }
 
   function renderDevices(data) {
@@ -524,14 +581,17 @@
     const rows = [];
     if (selfMatched) {
       const s = data.self;
+      const expanded = state.expandedId === "__self__";
       rows.push(`
         <div class="device-row-wrap" role="listitem">
-          <div class="device-row" data-expand="__self__" tabindex="0" role="button">
-            <span class="os-badge os-nas">${window.TSIcons.osSVG("nas")}</span>
-            <span class="row-main">
-              <span class="row-title-line"><span class="row-name privacy-target">${esc(s.hostName)}</span></span>
-              <span class="row-ip privacy-target tabular">${esc(s.ip)}</span>
-            </span>
+          <div class="device-row">
+            <button type="button" class="device-row-trigger" data-expand="__self__" aria-expanded="${expanded}">
+              <span class="os-badge os-nas">${window.TSIcons.osSVG("nas")}</span>
+              <span class="row-main">
+                <span class="row-title-line"><span class="row-name privacy-target">${esc(s.hostName)}</span></span>
+                <span class="row-ip privacy-target tabular">${esc(s.ip)}</span>
+              </span>
+            </button>
             <span class="row-right">
               <span class="row-self-badge">本机</span>
               <span class="copy-group">
@@ -540,7 +600,7 @@
               </span>
             </span>
           </div>
-          ${state.expandedId === "__self__" ? `
+          ${expanded ? `
             <div class="device-detail">
               <div class="detail-item"><span class="detail-label">MagicDNS</span><span class="detail-val privacy-target">${esc(s.dnsName || "-")}</span></div>
               ${s.osHostName ? `<div class="detail-item"><span class="detail-label">OS 主机名</span><span class="detail-val privacy-target">${esc(s.osHostName)}</span></div>` : ""}
@@ -554,17 +614,20 @@
     for (const p of filteredPeers) {
       const osKind = window.TSIcons.osKind(p.os, false);
       const meta = connMeta(p.connectionType, p.via);
+      const expanded = state.expandedId === p.id;
       rows.push(`
         <div class="device-row-wrap" role="listitem">
-          <div class="device-row ${p.online ? "" : "is-offline"}" data-expand="${esc(p.id)}" tabindex="0" role="button">
-            <span class="os-badge os-${osKind}">${window.TSIcons.osSVG(osKind)}</span>
-            <span class="row-main">
-              <span class="row-title-line">
-                <span class="row-name privacy-target">${esc(p.hostName)}</span>
-                <span class="conn-tag ${meta.cls}">${esc(meta.text)}</span>
+          <div class="device-row ${p.online ? "" : "is-offline"}">
+            <button type="button" class="device-row-trigger" data-expand="${esc(p.id)}" aria-expanded="${expanded}">
+              <span class="os-badge os-${osKind}">${window.TSIcons.osSVG(osKind)}</span>
+              <span class="row-main">
+                <span class="row-title-line">
+                  <span class="row-name privacy-target">${esc(p.hostName)}</span>
+                  <span class="conn-tag ${meta.cls}">${esc(meta.text)}</span>
+                </span>
+                <span class="row-ip privacy-target tabular">${esc(p.ip)}</span>
               </span>
-              <span class="row-ip privacy-target tabular">${esc(p.ip)}</span>
-            </span>
+            </button>
             <span class="row-right">
               ${p.online ? signalHTML(p) : `<span class="row-offline-label">离线</span>`}
               <span class="copy-group">
@@ -573,12 +636,12 @@
               </span>
             </span>
           </div>
-          ${state.expandedId === p.id ? `
+          ${expanded ? `
             <div class="device-detail">
               <div class="detail-item"><span class="detail-label">MagicDNS</span><span class="detail-val privacy-target">${esc(p.dnsName || "-")}</span></div>
               ${p.osHostName ? `<div class="detail-item"><span class="detail-label">OS 主机名</span><span class="detail-val privacy-target">${esc(p.osHostName)}</span></div>` : ""}
               <div class="detail-item"><span class="detail-label">系统 / 区域</span><span class="detail-val">${esc(p.os || "-")} · ${esc(p.relay || "-")}</span></div>
-              <div class="detail-item"><span class="detail-label">直连端点 / 中继</span><span class="detail-val">${esc(p.curAddr || p.peerRelay || "经 DERP 中继")}</span></div>
+              <div class="detail-item"><span class="detail-label">直连端点 / 中继</span><span class="detail-val">${esc(p.curAddr || p.peerRelay || (state.caps.ping ? "经 DERP 中继" : "Cloud API 不提供"))}</span></div>
               ${state.caps.liveTraffic ? `<div class="detail-item"><span class="detail-label">累计流量 (Rx / Tx)</span><span class="detail-val">${esc(formatBytes(p.rxBytes))} / ${esc(formatBytes(p.txBytes))}</span></div>` : ""}
               <div class="detail-item"><span class="detail-label">AllowedIPs</span><span class="detail-val">${esc((p.allowedIPs || []).join(", ") || "-")}</span></div>
               <div class="detail-item"><span class="detail-label">最近在线</span><span class="detail-val">${esc(p.online ? "当前在线" : formatRelativeTime(p.lastSeen))}</span></div>
@@ -586,7 +649,10 @@
         </div>`);
     }
 
-    dom.deviceList.innerHTML = rows.length ? rows.join("") : `<div class="empty-state">没有匹配「${esc(state.search)}」的设备</div>`;
+    const nextDevicesHTML = rows.length ? rows.join("") : `<div class="empty-state">没有匹配「${esc(state.search)}」的设备</div>`;
+    if (nextDevicesHTML === state.lastDevicesHTML) return;
+    state.lastDevicesHTML = nextDevicesHTML;
+    dom.deviceList.innerHTML = nextDevicesHTML;
 
     dom.deviceList.querySelectorAll("[data-copy]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
@@ -595,17 +661,25 @@
       });
     });
 
-    dom.deviceList.querySelectorAll("[data-expand]").forEach((row) => {
-      const toggle = () => {
-        const id = row.getAttribute("data-expand");
+    dom.deviceList.querySelectorAll("[data-expand]").forEach((trigger) => {
+      trigger.addEventListener("click", () => {
+        const id = trigger.getAttribute("data-expand");
         state.expandedId = state.expandedId === id ? null : id;
         renderDevices(state.data);
-      };
-      row.addEventListener("click", toggle);
-      row.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); }
       });
     });
+  }
+
+  function setPollInterval(ms) {
+    if (state.pollIntervalMs === ms && state.pollTimer) return;
+    state.pollIntervalMs = ms;
+    clearInterval(state.pollTimer);
+    state.pollTimer = setInterval(() => {
+      if (document.hidden) return;
+      fetchDashboard();
+      if (state.view === "files" && state.caps.taildrop) fetchFileInbox(false);
+      if (state.view === "logs") fetchLogs(false);
+    }, state.pollIntervalMs);
   }
 
   function renderAll(data) {
@@ -616,6 +690,7 @@
     dom.liveDot.classList.remove("is-error");
     dom.liveDot.classList.toggle("is-cloud", data.mode === "cloud");
     dom.errorBanner.hidden = true;
+    setPollInterval(data.mode === "cloud" ? 15000 : POLL_INTERVAL_MS);
     renderOverview(data);
     renderDevices(data);
     topo.setData(data);
@@ -632,8 +707,7 @@
     dom.btnSettingsPingNow.classList.toggle("is-spinning", flag);
   }
 
-  async function fetchDashboard(manual = false) {
-    if (manual) dom.btnRefresh.classList.add("is-spinning");
+  async function fetchDashboard() {
     try {
       const res = await fetch("/api/dashboard", { cache: "no-store" });
       const payload = await res.json();
@@ -643,8 +717,6 @@
       dom.liveDot.classList.add("is-error");
       dom.errorBannerText.textContent = err.message || "无法连接后端服务";
       dom.errorBanner.hidden = false;
-    } finally {
-      if (manual) setTimeout(() => dom.btnRefresh.classList.remove("is-spinning"), 260);
     }
   }
 
@@ -685,12 +757,12 @@
       if (state.logCategory && state.logCategory !== "all") params.set("category", state.logCategory);
       if (state.logQuery.trim()) params.set("q", state.logQuery.trim());
       const res = await fetch(`/api/logs?${params.toString()}`, { cache: "no-store" });
-      if (!res.ok) return;
+      if (!res.ok) throw new Error("读取日志失败");
       const payload = await res.json();
       state.logs = payload.events || [];
       renderLogs();
-    } catch {
-      // ignore transient errors
+    } catch (err) {
+      if (manual) showToast(err.message || "读取日志失败");
     } finally {
       if (manual) setTimeout(() => dom.btnRefreshLogs.classList.remove("is-spinning"), 260);
     }
@@ -699,7 +771,11 @@
   dom.logsFilterBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
       state.logCategory = btn.dataset.logCat || "all";
-      dom.logsFilterBtns.forEach((b) => b.classList.toggle("is-active", b === btn));
+      dom.logsFilterBtns.forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle("is-active", active);
+        b.setAttribute("aria-pressed", String(active));
+      });
       fetchLogs(false);
     });
   });
@@ -720,11 +796,13 @@
     if (state.selectedFile) {
       dom.dropEmpty.hidden = true;
       dom.dropSelected.hidden = false;
+      dom.btnClearFile.hidden = false;
       dom.selectedFileName.textContent = state.selectedFile.name;
       dom.selectedFileSize.textContent = formatBytes(state.selectedFile.size);
     } else {
       dom.dropEmpty.hidden = false;
       dom.dropSelected.hidden = true;
+      dom.btnClearFile.hidden = true;
       dom.fileInput.value = "";
     }
     dom.sendStatusMsg.hidden = true;
@@ -825,11 +903,13 @@
     if (!state.caps.taildrop) return;
     try {
       const res = await fetch("/api/files/targets", { cache: "no-store" });
-      if (!res.ok) return;
       const payload = await res.json();
+      if (!res.ok) throw new Error(payload.error || "无法获取目标设备");
       state.targets = payload.targets || [];
       renderFileTargets();
-    } catch { /* ignore */ }
+    } catch (err) {
+      dom.fileTargets.innerHTML = `<div class="empty-state" style="grid-column:1/-1;padding:16px">${esc(err.message || "无法获取目标设备")}</div>`;
+    }
   }
 
   async function fetchFileInbox(manual = false) {
@@ -837,13 +917,18 @@
     if (manual) dom.btnRefreshInbox.classList.add("is-spinning");
     try {
       const res = await fetch("/api/files/inbox", { cache: "no-store" });
-      if (!res.ok) return;
       const payload = await res.json();
+      if (!res.ok) throw new Error(payload.error || "无法读取收件箱");
       state.inbox = payload.files || [];
       state.saveEnabled = Boolean(payload.saveEnabled);
       if (payload.maxUploadBytes) state.maxUploadBytes = payload.maxUploadBytes;
       renderInbox();
-    } catch { /* ignore */ } finally {
+    } catch (err) {
+      if (manual) showToast(err.message || "读取收件箱失败");
+      if (!state.inbox.length) {
+        dom.inboxList.innerHTML = `<div class="empty-state" style="padding:24px 16px">${esc(err.message || "无法读取 Taildrop 收件箱")}</div>`;
+      }
+    } finally {
       if (manual) setTimeout(() => dom.btnRefreshInbox.classList.remove("is-spinning"), 260);
     }
   }
@@ -915,7 +1000,11 @@
   function renderPingPrefs() {
     const p = state.pingPrefs;
     dom.pingStrategySummary.textContent = formatPingSummary(p);
-    dom.pingModeBtns.forEach((btn) => btn.classList.toggle("is-active", btn.dataset.pingMode === p.mode));
+    dom.pingModeBtns.forEach((btn) => {
+      const active = btn.dataset.pingMode === p.mode;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
     dom.pingIntervalSection.hidden = p.mode === "manual";
     dom.pingIntervalValue.value = String(p.value);
     dom.pingIntervalUnit.value = p.unit;
@@ -1029,18 +1118,32 @@
   dom.heroIpCopy.addEventListener("click", () => { if (state.data?.self?.ip) copyText(state.data.self.ip, "本机 IP", dom.heroIpCopy); });
   dom.heroDns.addEventListener("click", () => { if (state.data?.self?.dnsName) copyText(state.data.self.dnsName, "本机 MagicDNS", dom.heroDns); });
 
+  if (dom.btnMenu) {
+    dom.btnMenu.addEventListener("click", (e) => {
+      e.stopPropagation();
+      setMenuOpen(dom.topbarMenu?.dataset.open !== "true");
+    });
+  }
+
+  document.addEventListener("click", (e) => {
+    if (dom.topbarMenu?.dataset.open === "true" && !e.target.closest(".topbar-utils")) {
+      setMenuOpen(false);
+    }
+  });
+
   dom.btnPrivacy.addEventListener("click", () => {
     state.privacy = !state.privacy;
     dom.shell.classList.toggle("privacy-mode", state.privacy);
     dom.btnPrivacy.classList.toggle("is-active", state.privacy);
     dom.btnPrivacy.setAttribute("aria-pressed", String(state.privacy));
-    dom.btnPrivacy.innerHTML = state.privacy ? window.TSIcons.ui["eye-off"] : window.TSIcons.ui.eye;
+    if (dom.privacyItemIcon) {
+      dom.privacyItemIcon.innerHTML = state.privacy ? window.TSIcons.ui["eye-off"] : window.TSIcons.ui.eye;
+    }
+    if (dom.privacyStatePill) {
+      dom.privacyStatePill.textContent = state.privacy ? "已开" : "关闭";
+    }
+    updateMenuDot();
     topo.setPrivacy(state.privacy);
-  });
-
-  dom.btnRefresh.addEventListener("click", () => {
-    fetchDashboard(true);
-    if (state.view === "logs") fetchLogs(true);
   });
 
   dom.deviceSearch.addEventListener("input", (e) => {
@@ -1085,15 +1188,32 @@
 
   dom.popoverClose.addEventListener("click", closePopover);
   dom.popover.addEventListener("click", (e) => { if (e.target === dom.popover) closePopover(); });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && dom.popover.dataset.open === "true") closePopover(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (dom.topbarMenu?.dataset.open === "true") {
+        setMenuOpen(false);
+        dom.btnMenu?.focus();
+      }
+      if (dom.popover.dataset.open === "true") closePopover();
+    }
+    if (e.key === "Tab" && dom.popover.dataset.open === "true") {
+      const focusables = Array.from(dom.popover.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'));
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  });
 
   // Theme Switcher
   const THEME_PREFS_KEY = "ts_dash_theme";
-  const themeOrder = ["system", "light", "dark"];
-  const themeLabels = { system: "跟随系统", light: "明亮", dark: "暗色" };
-  const themeIcons = { system: "theme-system", light: "theme-light", dark: "theme-dark" };
   const themeBtns = Array.from(document.querySelectorAll("[data-theme-pref]"));
-  const btnThemeCycle = document.getElementById("btn-theme-cycle");
   const metaThemeColor = document.getElementById("meta-theme-color");
   const systemDarkMQ = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
   function loadThemePref() {
@@ -1105,26 +1225,15 @@
     document.documentElement.dataset.theme = isDark ? "dark" : "light";
     if (metaThemeColor) metaThemeColor.setAttribute("content", isDark ? "#090c10" : "#f4f5f7");
     themeBtns.forEach((b) => { const a = b.dataset.themePref === pref; b.classList.toggle("is-active", a); b.setAttribute("aria-pressed", String(a)); });
-    if (btnThemeCycle) {
-      btnThemeCycle.innerHTML = window.TSIcons.ui[themeIcons[pref]] || window.TSIcons.ui["theme-system"];
-      btnThemeCycle.title = `主题：${themeLabels[pref]}`;
-    }
+    topo.invalidateTheme();
   }
   let currentThemePref = loadThemePref();
   applyTheme(currentThemePref);
-  function setThemePref(pref) {
-    currentThemePref = pref;
+  themeBtns.forEach((btn) => btn.addEventListener("click", () => {
+    currentThemePref = btn.dataset.themePref || "system";
     try { localStorage.setItem(THEME_PREFS_KEY, currentThemePref); } catch { /* ignore */ }
     applyTheme(currentThemePref);
-  }
-  themeBtns.forEach((btn) => btn.addEventListener("click", () => setThemePref(btn.dataset.themePref || "system")));
-  if (btnThemeCycle) {
-    btnThemeCycle.addEventListener("click", () => {
-      const next = themeOrder[(themeOrder.indexOf(currentThemePref) + 1) % themeOrder.length];
-      setThemePref(next);
-      showToast(`主题已切换：${themeLabels[next]}`);
-    });
-  }
+  }));
   if (systemDarkMQ?.addEventListener) systemDarkMQ.addEventListener("change", () => { if (currentThemePref === "system") applyTheme("system"); });
 
   // Init
@@ -1144,10 +1253,5 @@
     fetchLogs(false);
   });
 
-  state.pollTimer = setInterval(() => {
-    if (document.hidden) return;
-    fetchDashboard(false);
-    if (state.view === "files" && state.caps.taildrop) fetchFileInbox(false);
-    if (state.view === "logs") fetchLogs(false);
-  }, POLL_INTERVAL_MS);
+  setPollInterval(POLL_INTERVAL_MS);
 })();

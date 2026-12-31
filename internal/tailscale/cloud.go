@@ -8,11 +8,23 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
-const defaultCloudBaseURL = "https://api.tailscale.com"
+const (
+	defaultCloudBaseURL = "https://api.tailscale.com"
+	cloudCacheTTL       = 15 * time.Second
+)
+
+var (
+	// ErrCloudAuth indicates invalid or rejected Cloud API credentials.
+	ErrCloudAuth = errors.New("tailscale cloud API rejected credentials")
+	// ErrCloudRateLimited indicates the Cloud API returned HTTP 429.
+	ErrCloudRateLimited = errors.New("tailscale cloud API rate limited")
+)
 
 // CloudAPIClient queries the Tailscale Cloud API v2 using an API key (read-only).
 // Local-only capabilities (live throughput, disco ping, Taildrop, DERPMap STUN probe) return ErrLocalOnly.
@@ -21,10 +33,16 @@ type CloudAPIClient struct {
 	tailnet    string
 	baseURL    string
 	selfHint   string
+	cacheTTL   time.Duration
 	httpClient *http.Client
+
+	mu           sync.Mutex
+	cached       *StatusResponse
+	cachedAt     time.Time
+	backoffUntil time.Time
 }
 
-// NewCloudAPIClient constructs a read-only Cloud API v2 client.
+// NewCloudAPIClient constructs a read-only Cloud API v2 client with TTL caching.
 func NewCloudAPIClient(apiKey, tailnet, selfHint, baseURL string) *CloudAPIClient {
 	if strings.TrimSpace(tailnet) == "" {
 		tailnet = "-"
@@ -37,6 +55,7 @@ func NewCloudAPIClient(apiKey, tailnet, selfHint, baseURL string) *CloudAPIClien
 		tailnet:  strings.TrimSpace(tailnet),
 		baseURL:  strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		selfHint: strings.TrimSpace(selfHint),
+		cacheTTL: cloudCacheTTL,
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
 		},
@@ -62,11 +81,26 @@ type cloudDevice struct {
 	Tags               []string `json:"tags"`
 }
 
-// Status calls GET /api/v2/tailnet/{tailnet}/devices?fields=all and maps the result to StatusResponse.
+// Status calls GET /api/v2/tailnet/{tailnet}/devices?fields=all with TTL caching,
+// single-flight mutex serialization, and HTTP 429 backoff.
 // Credentials are never included in returned errors.
 func (c *CloudAPIClient) Status(ctx context.Context) (*StatusResponse, error) {
 	if c.apiKey == "" {
-		return nil, errors.New("cloud API key is not configured")
+		return nil, ErrCloudAuth
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	now := time.Now()
+	if c.cached != nil && now.Sub(c.cachedAt) < c.cacheTTL {
+		return cloneStatus(c.cached), nil
+	}
+	if now.Before(c.backoffUntil) {
+		if c.cached != nil {
+			return cloneStatus(c.cached), nil
+		}
+		return nil, ErrCloudRateLimited
 	}
 
 	reqURL := fmt.Sprintf("%s/api/v2/tailnet/%s/devices?fields=all", c.baseURL, url.PathEscape(c.tailnet))
@@ -79,14 +113,33 @@ func (c *CloudAPIClient) Status(ctx context.Context) (*StatusResponse, error) {
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
+		if c.cached != nil {
+			return cloneStatus(c.cached), nil
+		}
 		return nil, errors.New("tailscale cloud API unreachable")
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, errors.New("tailscale cloud API rejected credentials")
+		return nil, ErrCloudAuth
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		wait := 30 * time.Second
+		if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
+			if sec, err := strconv.Atoi(ra); err == nil && sec > 0 && sec <= 300 {
+				wait = time.Duration(sec) * time.Second
+			}
+		}
+		c.backoffUntil = time.Now().Add(wait)
+		if c.cached != nil {
+			return cloneStatus(c.cached), nil
+		}
+		return nil, ErrCloudRateLimited
 	}
 	if resp.StatusCode != http.StatusOK {
+		if c.cached != nil {
+			return cloneStatus(c.cached), nil
+		}
 		return nil, fmt.Errorf("tailscale cloud API returned HTTP %d", resp.StatusCode)
 	}
 
@@ -180,7 +233,29 @@ func (c *CloudAPIClient) Status(ctx context.Context) (*StatusResponse, error) {
 		}
 	}
 
-	return status, nil
+	c.cached = status
+	c.cachedAt = time.Now()
+	c.backoffUntil = time.Time{}
+	return cloneStatus(status), nil
+}
+
+func cloneStatus(src *StatusResponse) *StatusResponse {
+	if src == nil {
+		return nil
+	}
+	cp := *src
+	if src.Health != nil {
+		cp.Health = append([]string(nil), src.Health...)
+	}
+	if src.CurrentTailnet != nil {
+		t := *src.CurrentTailnet
+		cp.CurrentTailnet = &t
+	}
+	cp.Peer = make(map[string]PeerStatus, len(src.Peer))
+	for k, v := range src.Peer {
+		cp.Peer[k] = v
+	}
+	return &cp
 }
 
 func (c *CloudAPIClient) Ping(_ context.Context, _ string) (*PingResult, error) {

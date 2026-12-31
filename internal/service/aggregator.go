@@ -221,7 +221,7 @@ func (a *Aggregator) buildView(status *tailscale.StatusResponse) (*DashboardView
 		totalTx += p.TxBytes
 
 		ip := firstIPv4(p.TailscaleIPs)
-		connType, via := inferConnection(p)
+		connType, via := inferConnection(p, a.caps.Ping)
 
 		var latencyMs *float64
 		var checkedAt *time.Time
@@ -555,9 +555,12 @@ func machineName(dnsName, osHostName string) string {
 	return strings.TrimSpace(osHostName)
 }
 
-func inferConnection(p tailscale.PeerStatus) (connType, via string) {
+func inferConnection(p tailscale.PeerStatus, hasPingCap bool) (connType, via string) {
 	if !p.Online {
 		return "offline", "离线"
+	}
+	if !hasPingCap {
+		return "online", "在线"
 	}
 	if p.PeerRelay != "" {
 		return "peer-relay", "对等中继"

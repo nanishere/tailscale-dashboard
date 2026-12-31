@@ -15,8 +15,11 @@ import (
 	"tailscale-dashboard/internal/tailscale"
 )
 
-// DefaultMaxUploadBytes is the default 2 GiB single-file limit for Taildrop uploads.
-const DefaultMaxUploadBytes int64 = 2 << 30
+const (
+	// DefaultMaxUploadBytes is the default 2 GiB single-file limit for Taildrop uploads.
+	DefaultMaxUploadBytes int64 = 2 << 30
+	maxConcurrentUploads        = 2
+)
 
 var (
 	ErrInvalidFilename = errors.New("invalid filename")
@@ -24,6 +27,8 @@ var (
 	ErrFileTooLarge    = errors.New("file exceeds configured upload limit")
 	ErrFileNotFound    = errors.New("waiting file not found")
 	ErrSaveDisabled    = errors.New("saving to NAS directory is disabled")
+	ErrUploadBusy      = errors.New("too many concurrent uploads")
+	ErrStagingFailed   = errors.New("failed to stage upload file")
 )
 
 // InboxView is the sanitized payload returned for the Taildrop inbox.
@@ -40,6 +45,7 @@ type FileService struct {
 	maxUploadBytes int64
 	saveDir        string
 	events         *EventLog
+	uploadSem      chan struct{}
 }
 
 // NewFileService creates a Taildrop FileService.
@@ -52,6 +58,7 @@ func NewFileService(client tailscale.Client, maxUploadBytes int64, saveDir strin
 		maxUploadBytes: maxUploadBytes,
 		saveDir:        strings.TrimSpace(saveDir),
 		events:         events,
+		uploadSem:      make(chan struct{}, maxConcurrentUploads),
 	}
 }
 
@@ -105,22 +112,59 @@ func (s *FileService) Inbox(ctx context.Context) (*InboxView, error) {
 	}, nil
 }
 
-// SendFile validates the target and filename, stages the upload in a temporary file,
-// pushes it to the peer via Taildrop, and unconditionally deletes the temp file.
-func (s *FileService) SendFile(ctx context.Context, targetID, rawFilename string, r io.Reader) (string, int64, error) {
-	cleanName, err := SanitizeFilename(rawFilename)
+// StageUpload buffers a single uploaded file into a bounded temp file while enforcing concurrency limits.
+// The caller must invoke cleanup() after sending or aborting.
+func (s *FileService) StageUpload(rawFilename string, r io.Reader) (cleanName string, tmpFile *os.File, size int64, cleanup func(), err error) {
+	cleanName, err = SanitizeFilename(rawFilename)
 	if err != nil {
-		return "", 0, err
+		return "", nil, 0, nil, err
 	}
 
+	select {
+	case s.uploadSem <- struct{}{}:
+	default:
+		return "", nil, 0, nil, ErrUploadBusy
+	}
+	release := func() { <-s.uploadSem }
+
+	tmp, err := os.CreateTemp("", "taildrop-send-*")
+	if err != nil {
+		release()
+		return "", nil, 0, nil, ErrStagingFailed
+	}
+	tmpPath := tmp.Name()
+	cleanup = func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		release()
+	}
+
+	written, err := io.Copy(tmp, io.LimitReader(r, s.maxUploadBytes+1))
+	if err != nil {
+		cleanup()
+		return "", nil, 0, nil, ErrStagingFailed
+	}
+	if written > s.maxUploadBytes {
+		cleanup()
+		return "", nil, 0, nil, ErrFileTooLarge
+	}
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+		cleanup()
+		return "", nil, 0, nil, ErrStagingFailed
+	}
+	return cleanName, tmp, written, cleanup, nil
+}
+
+// SendStaged validates targetID against current online tailnet peers and sends a staged file via Taildrop.
+func (s *FileService) SendStaged(ctx context.Context, targetID, cleanName string, tmp io.Reader, size int64) error {
 	targetID = strings.TrimSpace(targetID)
 	if targetID == "" {
-		return "", 0, ErrInvalidTarget
+		return ErrInvalidTarget
 	}
 
 	targets, err := s.client.FileTargets(ctx)
 	if err != nil {
-		return "", 0, err
+		return err
 	}
 	found := false
 	for _, t := range targets {
@@ -130,35 +174,33 @@ func (s *FileService) SendFile(ctx context.Context, targetID, rawFilename string
 		}
 	}
 	if !found {
+		return ErrInvalidTarget
+	}
+
+	if err := s.client.PutFile(ctx, targetID, cleanName, tmp, size); err != nil {
+		s.events.Add("error", "file", fmt.Sprintf("发送失败：%s", cleanName))
+		return err
+	}
+	s.events.Add("info", "file", fmt.Sprintf("已发送 %s（%d B）", cleanName, size))
+	return nil
+}
+
+// SendFile validates the target and filename, stages the upload in a temporary file,
+// pushes it to the peer via Taildrop, and unconditionally deletes the temp file.
+func (s *FileService) SendFile(ctx context.Context, targetID, rawFilename string, r io.Reader) (string, int64, error) {
+	targetID = strings.TrimSpace(targetID)
+	if targetID == "" {
 		return "", 0, ErrInvalidTarget
 	}
-
-	tmp, err := os.CreateTemp("", "taildrop-send-*")
+	cleanName, tmp, written, cleanup, err := s.StageUpload(rawFilename, r)
 	if err != nil {
-		return "", 0, errors.New("failed to create temporary staging file")
-	}
-	tmpPath := tmp.Name()
-	defer func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-	}()
-
-	written, err := io.Copy(tmp, io.LimitReader(r, s.maxUploadBytes+1))
-	if err != nil {
-		return "", 0, errors.New("failed to buffer upload")
-	}
-	if written > s.maxUploadBytes {
-		return "", 0, ErrFileTooLarge
-	}
-	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
-		return "", 0, errors.New("failed to rewind temporary file")
-	}
-
-	if err := s.client.PutFile(ctx, targetID, cleanName, tmp, written); err != nil {
-		s.events.Add("error", "file", fmt.Sprintf("发送失败：%s", cleanName))
 		return "", 0, err
 	}
-	s.events.Add("info", "file", fmt.Sprintf("已发送 %s（%d B）", cleanName, written))
+	defer cleanup()
+
+	if err := s.SendStaged(ctx, targetID, cleanName, tmp, written); err != nil {
+		return "", 0, err
+	}
 	return cleanName, written, nil
 }
 
@@ -189,13 +231,17 @@ func (s *FileService) DownloadWaitingFile(ctx context.Context, rawName string, w
 	if _, err := io.Copy(w, rc); err != nil {
 		return err
 	}
-	_ = s.client.DeleteWaitingFile(ctx, cleanName)
+	if err := s.client.DeleteWaitingFile(ctx, cleanName); err != nil {
+		s.events.Add("warn", "file", fmt.Sprintf("已下载 %s，但清理收件箱失败", cleanName))
+		return nil
+	}
 	s.events.Add("info", "file", fmt.Sprintf("已下载并清理收件箱文件：%s", cleanName))
 	return nil
 }
 
 // SaveWaitingFile saves a waiting file into the preconfigured TAILDROP_SAVE_DIR
-// without allowing arbitrary directory browsing or traversal, then deletes it from Taildrop.
+// without allowing arbitrary directory browsing, symlink escape, or TOCTOU overwrite,
+// then deletes it from Taildrop.
 func (s *FileService) SaveWaitingFile(ctx context.Context, rawName string) (string, error) {
 	if s.saveDir == "" {
 		return "", ErrSaveDisabled
@@ -217,10 +263,9 @@ func (s *FileService) SaveWaitingFile(ctx context.Context, rawName string) (stri
 	if err := os.MkdirAll(absDir, 0o755); err != nil {
 		return "", errors.New("save directory is not writable")
 	}
-
-	destName, destPath, err := resolveUniqueDest(absDir, cleanName)
+	realDir, err := filepath.EvalSymlinks(absDir)
 	if err != nil {
-		return "", err
+		return "", errors.New("invalid save directory configuration")
 	}
 
 	rc, _, err := s.client.GetWaitingFile(ctx, cleanName)
@@ -229,7 +274,7 @@ func (s *FileService) SaveWaitingFile(ctx context.Context, rawName string) (stri
 	}
 	defer rc.Close()
 
-	tmp, err := os.CreateTemp(absDir, ".taildrop-save-*")
+	tmp, err := os.CreateTemp(realDir, ".taildrop-save-*")
 	if err != nil {
 		return "", errors.New("failed to create staging file in save directory")
 	}
@@ -248,12 +293,18 @@ func (s *FileService) SaveWaitingFile(ctx context.Context, rawName string) (stri
 	if err := tmp.Close(); err != nil {
 		return "", errors.New("failed to flush saved file")
 	}
-	if err := os.Rename(tmpPath, destPath); err != nil {
-		return "", errors.New("failed to finalize saved file")
+
+	destName, err := linkUniqueDest(realDir, tmpPath, cleanName)
+	if err != nil {
+		return "", err
 	}
 	cleanupTmp = false
+	_ = os.Remove(tmpPath)
 
-	_ = s.client.DeleteWaitingFile(ctx, cleanName)
+	if err := s.client.DeleteWaitingFile(ctx, cleanName); err != nil {
+		s.events.Add("warn", "file", fmt.Sprintf("已保存到 NAS 目录：%s，但清理收件箱失败", destName))
+		return destName, nil
+	}
 	s.events.Add("info", "file", fmt.Sprintf("已保存到 NAS 目录：%s", destName))
 	return destName, nil
 }
@@ -271,7 +322,7 @@ func (s *FileService) ensureWaitingFileExists(ctx context.Context, cleanName str
 	return ErrFileNotFound
 }
 
-func resolveUniqueDest(absDir, cleanName string) (string, string, error) {
+func linkUniqueDest(absDir, tmpPath, cleanName string) (string, error) {
 	ext := filepath.Ext(cleanName)
 	stem := strings.TrimSuffix(cleanName, ext)
 
@@ -283,13 +334,21 @@ func resolveUniqueDest(absDir, cleanName string) (string, string, error) {
 		full := filepath.Join(absDir, candidate)
 		rel, err := filepath.Rel(absDir, full)
 		if err != nil || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
-			return "", "", ErrInvalidFilename
+			return "", ErrInvalidFilename
 		}
-		if _, err := os.Stat(full); errors.Is(err, os.ErrNotExist) {
-			return candidate, full, nil
+		if _, err := os.Lstat(full); err == nil {
+			continue
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", errors.New("failed to check destination filename")
+		}
+		// os.Link is atomic and fails with EEXIST if another writer races for the same name.
+		if err := os.Link(tmpPath, full); err == nil {
+			return candidate, nil
+		} else if !errors.Is(err, os.ErrExist) {
+			return "", errors.New("failed to finalize saved file")
 		}
 	}
-	return "", "", errors.New("too many duplicate filenames in save directory")
+	return "", errors.New("too many duplicate filenames in save directory")
 }
 
 func formatAttachmentHeader(filename string) string {
