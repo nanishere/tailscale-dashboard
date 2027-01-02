@@ -52,9 +52,9 @@ TailMesh 是一个单容器部署的 Tailscale 监控面板，附带 Taildrop �
 | `TS_SELF_HOSTNAME` | 空 | Cloud API 模式下用于标记本机节点的主机名 |
 | `MAX_UPLOAD_BYTES` | `2147483648` | Taildrop 单文件上传上限（字节，默认 2 GiB） |
 | `TAILDROP_SAVE_DIR` | 空 | 容器内保存目录，留空时隐藏"保存到 NAS"按钮 |
+| `CONFIG_DIR` | `/config` | 配置持久化目录（保存 `prefs.json`），设为空可关闭落盘；未挂载可写卷时仍会从浏览器缓存自动恢复 |
 | `PING_MODE` | `auto` | 默认测速模式：`auto` 或 `manual` |
 | `PING_INTERVAL` | `60s` | 默认自动测速间隔，例如 `60s`、`5m`、`1h` |
-| `PREFS_FILE` | 空 | 测速策略持久化 JSON 文件路径（容器内可写路径）；留空时重启后仍会从浏览器缓存自动恢复 |
 | `TS_MOCK` | 空 | 设为 `1` 时启用内置脱敏演示数据 |
 | `TS_MOCK_FILE` | 空 | 指定本地脱敏 JSON 文件作为演示数据 |
 

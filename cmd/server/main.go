@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -83,7 +84,15 @@ func main() {
 		initialPrefs.Unit = unit
 		prefsConfigured = true
 	}
-	agg.ConfigurePingPrefs(initialPrefs, prefsConfigured, os.Getenv("PREFS_FILE"))
+	configDir := "/config"
+	if v, ok := os.LookupEnv("CONFIG_DIR"); ok {
+		configDir = strings.TrimSpace(v)
+	}
+	prefsPath := ""
+	if configDir != "" {
+		prefsPath = filepath.Join(configDir, "prefs.json")
+	}
+	agg.ConfigurePingPrefs(initialPrefs, prefsConfigured, prefsPath)
 	if caps.Taildrop {
 		maxUploadBytes := envInt64OrDefault("MAX_UPLOAD_BYTES", service.DefaultMaxUploadBytes)
 		saveDir := strings.TrimSpace(os.Getenv("TAILDROP_SAVE_DIR"))

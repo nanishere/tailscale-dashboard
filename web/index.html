@@ -58,7 +58,6 @@
       <div class="topbar-utils">
         <button type="button" id="btn-menu" class="util-pill util-icon-btn menu-trigger" aria-label="更多菜单" aria-controls="topbar-menu" aria-expanded="false" title="菜单">
           <span data-icon="menu"></span>
-          <span class="menu-active-dot" id="menu-active-dot" hidden></span>
         </button>
 
         <div id="topbar-menu" class="topbar-menu" aria-label="更多选项" aria-hidden="true">
@@ -453,7 +452,7 @@
             <div class="card-head-row">
               <div>
                 <h2 class="section-title">测速策略</h2>
-                <p class="section-sub" id="settings-ping-sub">多设备共享同步；配置 PREFS_FILE 或 PING_MODE 后重启容器仍会保留</p>
+                <p class="section-sub" id="settings-ping-sub">多设备共享同步；挂载 /config 目录后重启容器会自动保留</p>
               </div>
               <span class="limit-chip" id="ping-strategy-summary">每 60 秒自动</span>
             </div>

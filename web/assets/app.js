@@ -85,7 +85,6 @@
       settings: document.getElementById("view-settings"),
     },
     btnMenu: document.getElementById("btn-menu"),
-    menuActiveDot: document.getElementById("menu-active-dot"),
     topbarMenu: document.getElementById("topbar-menu"),
     btnPrivacy: document.getElementById("btn-privacy"),
     privacyItemIcon: document.getElementById("privacy-item-icon"),
@@ -334,12 +333,6 @@
     return `<button type="button" class="copy-chip ${isCopied ? "is-copied" : ""}" data-copy="${esc(value)}" data-copy-label="${esc(copyLabel)}" aria-label="${esc(ariaTitle)}" title="${esc(ariaTitle)}"><span class="copy-chip-icon">${icon}</span><span>${esc(shortText)}</span></button>`;
   }
 
-  function updateMenuDot() {
-    if (!dom.menuActiveDot) return;
-    const active = state.privacy || state.view === "logs" || state.view === "settings";
-    dom.menuActiveDot.hidden = !active;
-  }
-
   function setMenuOpen(open) {
     if (!dom.topbarMenu || !dom.btnMenu) return;
     dom.topbarMenu.dataset.open = open ? "true" : "false";
@@ -361,7 +354,6 @@
       }
     });
     Object.entries(dom.views).forEach(([key, el]) => el.classList.toggle("is-active", key === next));
-    updateMenuDot();
     topo.setVisible(next === "topology");
     if (next === "files" && state.caps.taildrop) {
       fetchFileTargets();
@@ -531,7 +523,7 @@
     dom.presetChips.forEach((c) => { c.disabled = !state.caps.ping; });
     if (dom.settingsPingSub) {
       dom.settingsPingSub.textContent = state.caps.ping
-        ? "多设备共享同步；配置 PREFS_FILE 或 PING_MODE 后重启容器仍会保留"
+        ? "多设备共享同步；挂载 /config 目录后重启容器会自动保留"
         : "Cloud API 模式不支持 disco ping 测速，已自动禁用";
     }
     if (dom.heroStatsStrip) {
@@ -1304,7 +1296,6 @@
     if (dom.privacyStatePill) {
       dom.privacyStatePill.textContent = state.privacy ? "已开" : "关闭";
     }
-    updateMenuDot();
     topo.setPrivacy(state.privacy);
   });
 

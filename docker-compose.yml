@@ -33,16 +33,18 @@ services:
       MAX_UPLOAD_BYTES: "2147483648"
       # 可选：启用「保存到 NAS 共享目录」按钮（默认留空关闭）
       # TAILDROP_SAVE_DIR: "/data/taildrop"
-      # 可选：测速策略默认项与重启持久化（未设置时重启会从已打开的浏览器缓存自动恢复）
+      # 可选：配置目录（默认 /config，挂载后设置会持久化保存）与默认测速策略
+      # CONFIG_DIR: "/config"
       # PING_MODE: "manual"          # auto | manual
       # PING_INTERVAL: "60s"         # 例如 60s / 5m / 1h
-      # PREFS_FILE: "/data/prefs/tailmesh-prefs.json"
       # 本地无 tailscaled 时可设为 "1" 预览演示数据
       # TS_MOCK: "1"
     volumes:
       # 只读挂载 tailscaled.sock 所在的父目录，避免 tailscale 容器重启后因 inode 变化断连。
       # 使用 Cloud API 模式时请注释掉这一行。
       - ${TS_SOCKET_DIR:-/var/run/tailscale}:/var/run/tailscale:ro
+      # 挂载配置目录，用于持久化保存设置（如 prefs.json）；使用 read_only: true 时请保持此目录可写
+      - ./config:/config:rw
       # 若启用了 TAILDROP_SAVE_DIR，取消注释并挂载对应的 NAS 共享目录：
       # - /volume1/share/taildrop:/data/taildrop:rw
     # 如非 root 用户读取 tailscaled.sock 报 permission denied，请先检查目录权限（见 README），或取消注释：

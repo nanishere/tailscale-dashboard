@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"tailscale-dashboard/internal/tailscale"
@@ -246,9 +247,9 @@ func (a *Aggregator) ConfigurePingPrefs(initial PingPrefs, configured bool, pref
 
 	if a.events != nil {
 		if loadedFromFile {
-			a.events.Add("info", "system", "已从持久化文件恢复测速策略")
+			a.events.Add("info", "system", "已从配置目录恢复测速策略")
 		} else if warnCorrupt {
-			a.events.Add("warn", "system", "无法读取测速策略持久化文件，已使用默认配置")
+			a.events.Add("warn", "system", "无法读取配置文件 prefs.json，已使用默认配置")
 		}
 	}
 }
@@ -271,7 +272,9 @@ func (a *Aggregator) SetPingPrefs(p PingPrefs) PingPrefs {
 
 	if filePath != "" {
 		if err := writePingPrefsAtomic(filePath, norm); err != nil && a.events != nil {
-			a.events.Add("warn", "system", "测速策略写入文件失败，当前仅保存在内存中")
+			if !errors.Is(err, syscall.EROFS) && !errors.Is(err, os.ErrPermission) && !errors.Is(err, os.ErrNotExist) {
+				a.events.Add("warn", "system", "测速策略写入 config 目录失败，当前仅保存在内存中")
+			}
 		}
 	}
 	return norm
