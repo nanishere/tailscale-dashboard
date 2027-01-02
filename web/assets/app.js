@@ -464,11 +464,35 @@
     dom.popoverClose.focus();
   }
 
+  function stunRegionCounts(nodes) {
+    const counts = new Map();
+    for (const n of nodes || []) {
+      counts.set(n.regionId, (counts.get(n.regionId) || 0) + 1);
+    }
+    return counts;
+  }
+
+  function stunDisplayTitle(node, nodes) {
+    const counts = stunRegionCounts(nodes);
+    if ((counts.get(node.regionId) || 0) > 1 && node.nodeName) {
+      return node.nodeName;
+    }
+    return node.regionName || node.regionCode || `Region ${node.regionId}`;
+  }
+
+  function stunShortLabel(node, nodes) {
+    const counts = stunRegionCounts(nodes);
+    if ((counts.get(node.regionId) || 0) > 1 && node.nodeName) {
+      return node.nodeName;
+    }
+    return node.regionCode || node.regionName || `#${node.regionId}`;
+  }
+
   function openSTUNPopover(node) {
     state.lastPopoverTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     dom.popoverOs.className = "inbox-file-icon stun-icon";
     dom.popoverOs.innerHTML = window.TSIcons.ui.server;
-    dom.popoverTitle.textContent = node.regionName || node.regionCode || `Region ${node.regionId}`;
+    dom.popoverTitle.textContent = stunDisplayTitle(node, state.stunNodes);
     dom.popoverTitle.classList.add("privacy-target");
     dom.popoverSub.textContent = `${node.hostName}:${node.port}`;
     dom.popoverSub.classList.add("privacy-target");
@@ -1157,21 +1181,28 @@
       listEl.innerHTML = `<div class="empty-state" style="padding:20px 16px">未检测到 ACL 自定义 STUN / DERP 服务器</div>`;
       return;
     }
-    listEl.innerHTML = state.stunNodes.map((n) => `
+    listEl.innerHTML = state.stunNodes.map((n) => {
+      const counts = stunRegionCounts(state.stunNodes);
+      const multi = (counts.get(n.regionId) || 0) > 1;
+      const title = stunDisplayTitle(n, state.stunNodes);
+      const shortLabel = stunShortLabel(n, state.stunNodes);
+      const metaRegion = multi && n.regionName ? ` · ${n.regionName}` : "";
+      return `
       <div class="inbox-row" role="listitem">
         <span class="inbox-file-icon stun-icon">${window.TSIcons.ui.server}</span>
         <div class="inbox-info">
           <div class="row-title-line">
-            <span class="inbox-name privacy-target">${esc(n.regionName || n.regionCode || `Region ${n.regionId}`)}</span>
+            <span class="inbox-name privacy-target">${esc(title)}</span>
             <span class="stun-badge">${esc(n.stunOnly ? "STUNOnly" : "DERP+STUN")}</span>
           </div>
-          <div class="inbox-meta tabular privacy-target">${esc(n.hostName)}:${esc(n.port)} · #${esc(n.regionId)}</div>
+          <div class="inbox-meta tabular privacy-target" title="${esc(`${n.hostName}:${n.port}`)}">${esc(n.hostName)}:${esc(n.port)}${esc(metaRegion)} · #${esc(n.regionId)}</div>
         </div>
         <div class="inbox-actions">
           ${stunStatusHTML(n)}
-          <button type="button" class="copy-chip stun-one-btn" data-probe-stun="${esc(n.key)}" title="单独探测" aria-label="探测 ${esc(n.regionCode || n.regionName)}" ${state.stunProbing ? "disabled" : ""}><span class="copy-chip-icon">${window.TSIcons.ui.radar}</span><span>测速</span></button>
+          <button type="button" class="copy-chip stun-one-btn" data-probe-stun="${esc(n.key)}" title="单独探测" aria-label="探测 ${esc(shortLabel)}" ${state.stunProbing ? "disabled" : ""}><span class="copy-chip-icon">${window.TSIcons.ui.radar}</span><span>测速</span></button>
         </div>
-      </div>`).join("");
+      </div>`;
+    }).join("");
     listEl.querySelectorAll("[data-probe-stun]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -1194,7 +1225,7 @@
         ? `${n.latencyMs < 10 ? n.latencyMs.toFixed(1) : Math.round(n.latencyMs)} ms`
         : n.status === "timeout" ? "超时" : "--";
       const cls = n.status === "timeout" ? "is-warn" : "";
-      return `<span class="stun-mini-pill"><span class="privacy-target">${esc(n.regionCode || n.regionName)}</span><span class="stun-mini-ms ${cls}">${esc(val)}</span></span>`;
+      return `<span class="stun-mini-pill"><span class="privacy-target">${esc(stunShortLabel(n, state.stunNodes))}</span><span class="stun-mini-ms ${cls}">${esc(val)}</span></span>`;
     }).join("");
   }
 
@@ -1229,7 +1260,7 @@
       renderSTUN();
       const n = state.stunNodes.find((x) => x.key === key);
       if (n) {
-        const label = n.regionCode || n.regionName || `#${n.regionId}`;
+        const label = stunShortLabel(n, state.stunNodes);
         const msg = n.status === "ok" && typeof n.latencyMs === "number"
           ? `${label}：${n.latencyMs.toFixed(1)} ms${n.probeVia ? ` (${n.probeVia})` : ""}`
           : `${label}：超时`;

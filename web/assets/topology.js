@@ -525,11 +525,17 @@
         ctx.fillText(mark.label, lx, ly);
       }
 
+      const stunRegionCounts = new Map();
+      for (const s of this.stunNodes || []) {
+        stunRegionCounts.set(s.regionId, (stunRegionCounts.get(s.regionId) || 0) + 1);
+      }
+
       // Compute peer & STUN capsule dimensions & positions before separation
       for (const n of this.nodes) {
         const isStun = n.kind === "stun";
         const p = n.raw;
-        const name = this.privacy ? "••••" : isStun ? (p.regionCode || p.regionName || `#${p.regionId}`) : p.hostName;
+        const stunMulti = isStun && (stunRegionCounts.get(p.regionId) || 0) > 1 && p.nodeName;
+        const name = this.privacy ? "••••" : isStun ? (stunMulti ? p.nodeName : (p.regionCode || p.regionName || `#${p.regionId}`)) : p.hostName;
         const lat = isStun
           ? p.status === "ok" && typeof p.latencyMs === "number"
             ? `${p.latencyMs < 10 ? p.latencyMs.toFixed(1) : Math.round(p.latencyMs)} ms`
@@ -789,7 +795,11 @@
       let subText = "";
       if (hit.kind === "stun") {
         const s = hit.raw;
-        name = this.privacy ? "••••••" : `${s.regionName || s.regionCode || `Region ${s.regionId}`}${s.regionCode ? ` (${s.regionCode})` : ""}`;
+        const sameRegion = (this.stunNodes || []).filter((x) => x.regionId === s.regionId).length;
+        const title = sameRegion > 1 && s.nodeName
+          ? `${s.nodeName}${s.regionName ? ` (${s.regionName})` : ""}`
+          : `${s.regionName || s.regionCode || `Region ${s.regionId}`}${s.regionCode ? ` (${s.regionCode})` : ""}`;
+        name = this.privacy ? "••••••" : title;
         const kindLabel = s.stunOnly ? "STUNOnly" : "DERP+STUN";
         const addrLabel = this.privacy ? "•••:•••" : `${s.hostName}:${s.port}`;
         const lat = s.status === "ok" && typeof s.latencyMs === "number"
