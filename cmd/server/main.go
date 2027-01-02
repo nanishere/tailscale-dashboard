@@ -68,6 +68,22 @@ func main() {
 	}
 
 	agg := service.NewAggregator(client, mode, caps, events)
+	initialPrefs := service.DefaultPingPrefs()
+	prefsConfigured := false
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("PING_MODE"))) {
+	case "manual":
+		initialPrefs.Mode = "manual"
+		prefsConfigured = true
+	case "auto":
+		initialPrefs.Mode = "auto"
+		prefsConfigured = true
+	}
+	if val, unit, ok := service.ParsePingInterval(os.Getenv("PING_INTERVAL")); ok {
+		initialPrefs.Value = val
+		initialPrefs.Unit = unit
+		prefsConfigured = true
+	}
+	agg.ConfigurePingPrefs(initialPrefs, prefsConfigured, os.Getenv("PREFS_FILE"))
 	if caps.Taildrop {
 		maxUploadBytes := envInt64OrDefault("MAX_UPLOAD_BYTES", service.DefaultMaxUploadBytes)
 		saveDir := strings.TrimSpace(os.Getenv("TAILDROP_SAVE_DIR"))

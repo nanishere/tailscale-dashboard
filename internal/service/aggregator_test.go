@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"io"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -177,5 +178,55 @@ func TestAggregatorRatesAndPingCaching(t *testing.T) {
 		if peer.Online && (peer.ConnectionType != "online" || peer.Via != "在线") {
 			t.Fatalf("expected online/在线 in cloud mode, got %+v", peer)
 		}
+	}
+}
+
+func TestPingPrefsPersistenceAndReload(t *testing.T) {
+	if v, u, ok := ParsePingInterval("60s"); !ok || v != 60 || u != "s" {
+		t.Fatalf("unexpected parse 60s: %d %q %v", v, u, ok)
+	}
+	if v, u, ok := ParsePingInterval("5m"); !ok || v != 5 || u != "m" {
+		t.Fatalf("unexpected parse 5m: %d %q %v", v, u, ok)
+	}
+	if v, u, ok := ParsePingInterval("2h"); !ok || v != 2 || u != "h" {
+		t.Fatalf("unexpected parse 2h: %d %q %v", v, u, ok)
+	}
+	if v, u, ok := ParsePingInterval("45"); !ok || v != 45 || u != "s" {
+		t.Fatalf("unexpected parse 45: %d %q %v", v, u, ok)
+	}
+	if _, _, ok := ParsePingInterval("abc"); ok {
+		t.Fatalf("expected invalid interval to return false")
+	}
+
+	fc := &fakeClient{
+		status: &tailscale.StatusResponse{
+			BackendState: "Running",
+			Self:         tailscale.PeerStatus{HostName: "nas", TailscaleIPs: []string{"100.68.222.73"}, Online: true},
+		},
+	}
+	prefsPath := filepath.Join(t.TempDir(), "nested", "prefs.json")
+
+	agg1 := NewAggregator(fc, "test", Capabilities{Ping: true}, nil)
+	agg1.ConfigurePingPrefs(DefaultPingPrefs(), false, prefsPath)
+	if agg1.GetPingPrefs().Mode != "auto" {
+		t.Fatalf("expected initial auto mode")
+	}
+	v1, err := agg1.GetDashboard(context.Background())
+	if err != nil || v1.PrefsConfigured {
+		t.Fatalf("expected PrefsConfigured=false initially, got %+v err=%v", v1, err)
+	}
+
+	agg1.SetPingPrefs(PingPrefs{Mode: "manual", Value: 15, Unit: "m"})
+
+	// Simulate container restart with a brand new Aggregator pointing to the same file.
+	agg2 := NewAggregator(fc, "test", Capabilities{Ping: true}, nil)
+	agg2.ConfigurePingPrefs(DefaultPingPrefs(), false, prefsPath)
+	got := agg2.GetPingPrefs()
+	if got.Mode != "manual" || got.Value != 15 || got.Unit != "m" {
+		t.Fatalf("expected persisted manual/15/m, got %+v", got)
+	}
+	v2, err := agg2.GetDashboard(context.Background())
+	if err != nil || !v2.PrefsConfigured || v2.PingPrefs.Mode != "manual" {
+		t.Fatalf("expected PrefsConfigured=true and manual mode after reload, got %+v err=%v", v2, err)
 	}
 }

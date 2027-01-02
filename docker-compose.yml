@@ -33,6 +33,10 @@ services:
       MAX_UPLOAD_BYTES: "2147483648"
       # 可选：启用「保存到 NAS 共享目录」按钮（默认留空关闭）
       # TAILDROP_SAVE_DIR: "/data/taildrop"
+      # 可选：测速策略默认项与重启持久化（未设置时重启会从已打开的浏览器缓存自动恢复）
+      # PING_MODE: "manual"          # auto | manual
+      # PING_INTERVAL: "60s"         # 例如 60s / 5m / 1h
+      # PREFS_FILE: "/data/prefs/tailmesh-prefs.json"
       # 本地无 tailscaled 时可设为 "1" 预览演示数据
       # TS_MOCK: "1"
     volumes:

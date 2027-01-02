@@ -4,9 +4,13 @@
   const PING_PREFS_KEY = "ts_dash_ping_prefs";
   const MIN_PING_INTERVAL_SEC = 10;
 
+  let hasLocalPingPrefs = false;
   function loadPingPrefs() {
     try {
-      const raw = JSON.parse(localStorage.getItem(PING_PREFS_KEY) || "{}");
+      const text = localStorage.getItem(PING_PREFS_KEY);
+      if (!text) return { mode: "auto", value: 60, unit: "s" };
+      const raw = JSON.parse(text);
+      if (raw && typeof raw === "object") hasLocalPingPrefs = true;
       const mode = raw.mode === "manual" ? "manual" : "auto";
       const unit = raw.unit === "m" || raw.unit === "h" ? raw.unit : "s";
       const value = Math.max(1, Math.min(999, Math.floor(Number(raw.value) || 60)));
@@ -53,6 +57,8 @@
     lastDevicesHTML: "",
     lastPopoverTrigger: null,
     pingPrefs: loadPingPrefs(),
+    hasLocalPingPrefs,
+    restoredLocalPrefs: false,
     stunNodes: [],
     stunProbing: false,
     logCategory: "all",
@@ -525,7 +531,7 @@
     dom.presetChips.forEach((c) => { c.disabled = !state.caps.ping; });
     if (dom.settingsPingSub) {
       dom.settingsPingSub.textContent = state.caps.ping
-        ? "同步保存在服务端内存中，多设备共用，不会修改任何 tailnet 配置"
+        ? "多设备共享同步；配置 PREFS_FILE 或 PING_MODE 后重启容器仍会保留"
         : "Cloud API 模式不支持 disco ping 测速，已自动禁用";
     }
     if (dom.heroStatsStrip) {
@@ -745,15 +751,20 @@
     state.data = data;
     applyCapabilities(data.capabilities);
     if (data.pingPrefs && !state.editingPrefs) {
-      const sp = data.pingPrefs;
-      const mode = sp.mode === "manual" ? "manual" : "auto";
-      const unit = sp.unit === "m" || sp.unit === "h" ? sp.unit : "s";
-      const value = Math.max(1, Math.min(999, Math.floor(Number(sp.value) || 60)));
-      if (mode !== state.pingPrefs.mode || unit !== state.pingPrefs.unit || value !== state.pingPrefs.value) {
-        state.pingPrefs = { mode, value, unit };
-        try { localStorage.setItem(PING_PREFS_KEY, JSON.stringify(state.pingPrefs)); } catch { /* ignore */ }
-        renderPingPrefs();
-        resetPingTimer();
+      if (data.prefsConfigured === false && state.hasLocalPingPrefs && !state.restoredLocalPrefs) {
+        state.restoredLocalPrefs = true;
+        savePingPrefs();
+      } else {
+        const sp = data.pingPrefs;
+        const mode = sp.mode === "manual" ? "manual" : "auto";
+        const unit = sp.unit === "m" || sp.unit === "h" ? sp.unit : "s";
+        const value = Math.max(1, Math.min(999, Math.floor(Number(sp.value) || 60)));
+        if (mode !== state.pingPrefs.mode || unit !== state.pingPrefs.unit || value !== state.pingPrefs.value) {
+          state.pingPrefs = { mode, value, unit };
+          try { localStorage.setItem(PING_PREFS_KEY, JSON.stringify(state.pingPrefs)); } catch { /* ignore */ }
+          renderPingPrefs();
+          resetPingTimer();
+        }
       }
     }
     const modeLabel = data.mode === "mock" ? "Mock" : data.mode === "cloud" ? "Cloud" : "Local";
@@ -1095,6 +1106,7 @@
 
   // Ping Settings
   function savePingPrefs() {
+    state.hasLocalPingPrefs = true;
     try { localStorage.setItem(PING_PREFS_KEY, JSON.stringify(state.pingPrefs)); } catch { /* ignore */ }
     syncTopoSweep();
     state.editingPrefs = true;

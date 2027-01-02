@@ -2,11 +2,15 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -61,13 +65,35 @@ func (p PingPrefs) Normalize() PingPrefs {
 	return out
 }
 
+// ParsePingInterval parses strings like "60s", "5m", "1h", or plain integer seconds ("60").
+func ParsePingInterval(raw string) (int, string, bool) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" {
+		return 0, "", false
+	}
+	unit := "s"
+	if last := s[len(s)-1]; last == 's' || last == 'm' || last == 'h' {
+		unit = string(last)
+		s = strings.TrimSpace(s[:len(s)-1])
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 1 {
+		return 0, "", false
+	}
+	if n > 999 {
+		n = 999
+	}
+	return n, unit, true
+}
+
 // DashboardView is the strictly sanitized read-only payload returned to the frontend.
 type DashboardView struct {
-	Mode         string       `json:"mode"`
-	UpdatedAt    time.Time    `json:"updatedAt"`
-	Pinging      bool         `json:"pinging"`
-	PingPrefs    PingPrefs    `json:"pingPrefs"`
-	Capabilities Capabilities `json:"capabilities"`
+	Mode            string       `json:"mode"`
+	UpdatedAt       time.Time    `json:"updatedAt"`
+	Pinging         bool         `json:"pinging"`
+	PingPrefs       PingPrefs    `json:"pingPrefs"`
+	PrefsConfigured bool         `json:"prefsConfigured"`
+	Capabilities    Capabilities `json:"capabilities"`
 	Health       []string     `json:"health,omitempty"`
 	Summary      SummaryView  `json:"summary"`
 	Traffic      TrafficView  `json:"traffic"`
@@ -167,6 +193,8 @@ type Aggregator struct {
 
 	pingMu          sync.Mutex
 	pingPrefs       PingPrefs
+	prefsConfigured bool
+	prefsFile       string
 	pingCache       map[string]pingEntry
 	inFlight        map[string]bool
 	lastPingAllAt   time.Time
@@ -188,6 +216,43 @@ func NewAggregator(client tailscale.Client, mode string, caps Capabilities, even
 	}
 }
 
+// ConfigurePingPrefs initializes ping scheduling defaults and optional JSON file persistence.
+func (a *Aggregator) ConfigurePingPrefs(initial PingPrefs, configured bool, prefsFile string) {
+	norm := initial.Normalize()
+	path := strings.TrimSpace(prefsFile)
+	loadedFromFile := false
+	warnCorrupt := false
+
+	if path != "" {
+		if raw, err := os.ReadFile(path); err == nil {
+			var parsed PingPrefs
+			if jsonErr := json.Unmarshal(raw, &parsed); jsonErr == nil {
+				norm = parsed.Normalize()
+				configured = true
+				loadedFromFile = true
+			} else {
+				warnCorrupt = true
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			warnCorrupt = true
+		}
+	}
+
+	a.pingMu.Lock()
+	a.pingPrefs = norm
+	a.prefsConfigured = configured
+	a.prefsFile = path
+	a.pingMu.Unlock()
+
+	if a.events != nil {
+		if loadedFromFile {
+			a.events.Add("info", "system", "已从持久化文件恢复测速策略")
+		} else if warnCorrupt {
+			a.events.Add("warn", "system", "无法读取测速策略持久化文件，已使用默认配置")
+		}
+	}
+}
+
 // GetPingPrefs returns the current shared ping scheduling preferences.
 func (a *Aggregator) GetPingPrefs() PingPrefs {
 	a.pingMu.Lock()
@@ -195,13 +260,58 @@ func (a *Aggregator) GetPingPrefs() PingPrefs {
 	return a.pingPrefs
 }
 
-// SetPingPrefs normalizes and saves shared ping scheduling preferences in memory.
+// SetPingPrefs normalizes, saves in memory, and optionally persists shared ping preferences to disk.
 func (a *Aggregator) SetPingPrefs(p PingPrefs) PingPrefs {
 	norm := p.Normalize()
 	a.pingMu.Lock()
 	a.pingPrefs = norm
+	a.prefsConfigured = true
+	filePath := a.prefsFile
 	a.pingMu.Unlock()
+
+	if filePath != "" {
+		if err := writePingPrefsAtomic(filePath, norm); err != nil && a.events != nil {
+			a.events.Add("warn", "system", "测速策略写入文件失败，当前仅保存在内存中")
+		}
+	}
 	return norm
+}
+
+func writePingPrefsAtomic(path string, prefs PingPrefs) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(prefs, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	tmp, err := os.CreateTemp(dir, ".tailmesh-prefs-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := func() { _ = os.Remove(tmpName) }
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		cleanup()
+		return err
+	}
+	return nil
 }
 
 // GetDashboard returns the current sanitized snapshot immediately without triggering pings.
@@ -406,12 +516,18 @@ func (a *Aggregator) buildView(status *tailscale.StatusResponse) (*DashboardView
 		selfOSHost = selfRawOS
 	}
 
+	a.pingMu.Lock()
+	curPrefs := a.pingPrefs
+	curConfigured := a.prefsConfigured
+	a.pingMu.Unlock()
+
 	view := &DashboardView{
-		Mode:         a.mode,
-		UpdatedAt:    now,
-		Pinging:      pinging,
-		PingPrefs:    a.GetPingPrefs(),
-		Capabilities: a.caps,
+		Mode:            a.mode,
+		UpdatedAt:       now,
+		Pinging:         pinging,
+		PingPrefs:       curPrefs,
+		PrefsConfigured: curConfigured,
+		Capabilities:    a.caps,
 		Health:       append([]string(nil), status.Health...),
 		Summary: SummaryView{
 			Online:      onlineNodes,
